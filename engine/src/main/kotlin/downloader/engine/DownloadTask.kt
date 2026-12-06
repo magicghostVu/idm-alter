@@ -258,7 +258,23 @@ class DownloadTask(
     private suspend fun persist(status: DownloadStatus, error: String?) {
         val chunks = if (starts.isNotEmpty()) snapshot() else meta.chunks
         meta = meta.copy(status = status, error = error, chunks = chunks)
-        withContext(Dispatchers.IO) { store.save(meta) }
+        saveMeta(meta)
+    }
+
+    /**
+     * Best effort: a meta write that fails (disk full, a file locked by an antivirus or sync tool) must not stop the
+     * download or leave the row showing a stale status; the next checkpoint tries again. No suspension in the handler.
+     */
+    private suspend fun saveMeta(m: DownloadMeta): Boolean {
+        try {
+            withContext(Dispatchers.IO) { store.save(m) }
+            return true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            System.err.println("meta ${m.id}: save failed (${e.javaClass.simpleName})") // never print the message: it may hold paths/credentials
+            return false
+        }
     }
 
     private fun closeChannel() {
@@ -285,7 +301,7 @@ class DownloadTask(
                         val snap = snapshot() // positions first, then force: everything in the snapshot is durable
                         withContext(Dispatchers.IO) { fc.force(false) }
                         meta = meta.copy(chunks = snap)
-                        withContext(Dispatchers.IO) { store.save(meta) }
+                        saveMeta(meta)
                     }
                 }
                 val workers = starts.indices.map { i -> launch(Dispatchers.IO) { worker(i, fc) } }
@@ -309,7 +325,7 @@ class DownloadTask(
                 currentCoroutineContext().ensureActive() // our own cancellation: propagate; otherwise a channel/timeout cancel
                 err = IOException("connection closed: ${err.message}", err)
             }
-            failures = retryOrThrow(err, failures, pos.get(i) > before)
+            failures = retryOrThrow(err, failures, ranged && pos.get(i) > before) // a single stream restarts from byte 0, so partial progress is not progress
             if (!ranged) { // single stream cannot continue: start over from byte 0
                 pos.set(i, starts[i])
                 if (unknownLength) fc.truncate(0)
@@ -358,6 +374,11 @@ class DownloadTask(
                 if (status != 206) throw HttpStatusException(status, "HTTP $status ${resp.status.description}")
                 val from = resp.headers[HttpHeaders.ContentRange]?.removePrefix("bytes ")?.substringBefore('-')?.trim()?.toLongOrNull()
                 if (from != start) throw HttpStatusException(status, "Server returned an unexpected byte range (unexpected HTTP $status)")
+                val serverTotal = resp.headers[HttpHeaders.ContentRange]?.substringAfter('/', "")?.trim()?.toLongOrNull()
+                val known = meta.totalSize
+                if (serverTotal != null && known != null && serverTotal != known) {
+                    throw ChangedOnServerException("The file on the server changed size ($known -> $serverTotal bytes)")
+                }
             } else if (status !in 200..299) {
                 throw HttpStatusException(status, "HTTP $status ${resp.status.description}")
             }
@@ -399,7 +420,7 @@ class DownloadTask(
             val actual = Files.size(Path.of(meta.destPath))
             if (actual != total) throw IOException("Incomplete download: file is $actual bytes, expected $total")
             meta = meta.copy(status = DownloadStatus.Completed, error = null, completedAt = System.currentTimeMillis(), chunks = snapshot())
-            store.save(meta)
+            saveMeta(meta) // the file is complete and verified even if the meta cannot be written
             _state.update { it.copy(status = DownloadStatus.Completed, downloaded = total, bytesPerSec = 0, error = null, totalSize = total) }
         }
     }

@@ -10,6 +10,10 @@ import io.ktor.http.HttpHeaders
 import java.io.IOException
 import java.net.URI
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class HttpStatusException(val status: Int, message: String) : IOException(message)
 
@@ -17,7 +21,7 @@ class HttpStatusException(val status: Int, message: String) : IOException(messag
  * Thin layer over the Ktor client: manual redirect following and per-host credential scoping.
  * User-supplied credentials/headers/cookie go only to the host of the ORIGINAL url, never to another host after a redirect.
  */
-class Http(val client: HttpClient = newClient()) : AutoCloseable {
+class Http(val client: HttpClient = newClient(), val headerTimeoutMs: Long = 30_000) : AutoCloseable {
 
     private sealed interface Hop<out T> {
         class Redirect(val location: String) : Hop<Nothing>
@@ -35,13 +39,23 @@ class Http(val client: HttpClient = newClient()) : AutoCloseable {
         var current = url
         repeat(MAX_REDIRECTS + 1) {
             val scoped = hostOf(current).equals(originHost, ignoreCase = true)
-            val hop = client.prepareGet(current) {
-                if (scoped) applyOptions(options)
-                extraHeaders.forEach { (k, v) -> header(k, v) }
-            }.execute { resp ->
-                val code = resp.status.value
-                val loc = resp.headers[HttpHeaders.Location]
-                if (code in REDIRECTS && loc != null) Hop.Redirect(loc) else Hop.Done(block(resp))
+            val hop = coroutineScope {
+                // the connect timeout does not cover a server that accepts and then never answers: give up on the headers
+                val answered = AtomicBoolean(false)
+                val watchdog = launch {
+                    delay(headerTimeoutMs)
+                    if (!answered.get()) throw IOException("The server did not answer within ${headerTimeoutMs / 1000.0} s")
+                }
+                client.prepareGet(current) {
+                    if (scoped) applyOptions(options)
+                    extraHeaders.forEach { (k, v) -> header(k, v) }
+                }.execute { resp ->
+                    answered.set(true)
+                    watchdog.cancel()
+                    val code = resp.status.value
+                    val loc = resp.headers[HttpHeaders.Location]
+                    if (code in REDIRECTS && loc != null) Hop.Redirect(loc) else Hop.Done(block(resp))
+                }
             }
             when (hop) {
                 is Hop.Done -> return hop.value

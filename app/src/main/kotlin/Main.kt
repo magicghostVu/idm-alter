@@ -25,8 +25,8 @@ fun main(args: Array<String>) {
     App.start {
         ApplicationWindow(
             onClose = {
-                runBlocking { manager.shutdown() } // pause everything and flush meta before the process ends
-                exitProcess(0)
+                // pause everything and flush meta before the process ends; the window must close even if that throws
+                try { runBlocking { manager.shutdown() } } finally { exitProcess(0) }
             },
             title = "Downloader",
             winSize = IntSize(900, 600),
