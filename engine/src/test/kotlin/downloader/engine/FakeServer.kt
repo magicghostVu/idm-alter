@@ -24,6 +24,8 @@ class FakeServer(@Volatile var content: ByteArray, port: Int = 0) : AutoCloseabl
     @Volatile var contentDisposition: String? = null
     @Volatile var requiredAuth: String? = null
     @Volatile var redirectFrom: String? = null
+    /** When true, `redirectFrom` redirects to the same host name instead of the other one. `/loop` always redirects to itself. */
+    @Volatile var redirectSameHost = false
     @Volatile var failStatus: Int? = null
     @Volatile var dropAfterBytes: Long? = null
     @Volatile var dropTimes: Int = 1
@@ -72,8 +74,12 @@ class FakeServer(@Volatile var content: ByteArray, port: Int = 0) : AutoCloseabl
         ex.requestBody.readAllBytes()
 
         failStatus?.let { return empty(ex, it) }
+        if (ex.requestURI.path == "/loop") {
+            ex.responseHeaders.add("Location", "/loop")
+            return empty(ex, 302)
+        }
         if (redirectFrom != null && ex.requestURI.path == redirectFrom) {
-            val other = if (host == "localhost") "127.0.0.1" else "localhost"
+            val other = if (redirectSameHost) host else if (host == "localhost") "127.0.0.1" else "localhost"
             ex.responseHeaders.add("Location", "http://$other:$port/file.bin")
             return empty(ex, 302)
         }
@@ -106,7 +112,7 @@ class FakeServer(@Volatile var content: ByteArray, port: Int = 0) : AutoCloseabl
                     from = a.toLong()
                     if (b.isNotEmpty()) to = minOf(b.toLong(), size - 1)
                 }
-                if (from >= size && size > 0 || from > to && size > 0) {
+                if (from >= size || from > to) {
                     ex.responseHeaders.add("Content-Range", "bytes */$size")
                     return empty(ex, 416)
                 }
