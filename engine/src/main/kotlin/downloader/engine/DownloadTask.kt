@@ -72,6 +72,7 @@ class DownloadTask(
     @Volatile private var channel: FileChannel? = null
     @Volatile private var ranged = false
     @Volatile private var unknownLength = false
+    @Volatile private var resumed = false
 
     private fun stateOf(m: DownloadMeta, downloaded: Long = 0, bps: Long = 0) = DownloadState(
         m.status, m.fileName, m.totalSize, downloaded, bps, m.error, m.chunks.size.coerceAtLeast(if (m.status == DownloadStatus.Completed) 1 else 0),
@@ -103,16 +104,30 @@ class DownloadTask(
     // ---------------------------------------------------------------- lifecycle
 
     private suspend fun run() {
-        try {
-            setStatus(DownloadStatus.Probing)
-            prepare()
-            setStatus(DownloadStatus.Downloading)
-            transfer()
-            complete()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            fail(e)
+        var restarted = false
+        while (true) {
+            try {
+                setStatus(DownloadStatus.Probing)
+                prepare()
+                setStatus(DownloadStatus.Downloading)
+                transfer()
+                complete()
+                return
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ChangedOnServerException) {
+                // the file on the server is not the one we were resuming: start over once, otherwise give up
+                if (resumed && !restarted) {
+                    restarted = true
+                    withContext(NonCancellable) { wipe() }
+                    continue
+                }
+                fail(e)
+                return
+            } catch (e: Throwable) {
+                fail(e)
+                return
+            }
         }
     }
 
@@ -139,10 +154,10 @@ class DownloadTask(
     // ---------------------------------------------------------------- probe + allocate
 
     private suspend fun prepare() {
-        // Fresh start (resume is added with Task 9): drop any leftover partial file and plan again.
+        resumed = false
         if (meta.chunks.isNotEmpty()) {
-            Files.deleteIfExists(Path.of(meta.destPath))
-            meta = meta.copy(chunks = emptyList(), etag = null, lastModified = null, totalSize = null)
+            if (tryResume()) return
+            withContext(NonCancellable) { wipe() }
         }
         val p = withRetry { probe(http, meta.url, meta.request) }
         val dir = Path.of(meta.destPath).toAbsolutePath().parent
@@ -173,6 +188,35 @@ class DownloadTask(
             persist(DownloadStatus.Probing, null)
             _state.update { it.copy(fileName = meta.fileName, totalSize = total, connections = chunks.size) }
         }
+    }
+
+    /** Reopens the partial file and continues from the saved positions; false when that is not possible (start over). */
+    private fun tryResume(): Boolean {
+        val total = meta.totalSize
+        if (!meta.rangeSupported || total == null || total <= 0) return false // single stream: cannot resume
+        val fc = try {
+            FileAllocator.openExisting(Path.of(meta.destPath), total)
+        } catch (_: IOException) {
+            return false
+        }
+        channel = fc
+        ranged = true
+        unknownLength = false
+        layout(meta.chunks)
+        resumed = true
+        _state.update {
+            it.copy(fileName = meta.fileName, totalSize = total, connections = meta.chunks.size, downloaded = downloaded(), error = null)
+        }
+        return true
+    }
+
+    /** Forget the partial download: delete the file and every saved validator/chunk. */
+    private fun wipe() {
+        closeChannel()
+        try { Files.deleteIfExists(Path.of(meta.destPath)) } catch (_: IOException) {}
+        meta = meta.copy(chunks = emptyList(), etag = null, lastModified = null, totalSize = null, finalUrl = null, rangeSupported = false)
+        layout(emptyList())
+        resumed = false
     }
 
     private fun layout(chunks: List<Chunk>) {
@@ -231,9 +275,9 @@ class DownloadTask(
                 ticker.cancel()
                 checkpoint.cancel()
             }
-        } finally {
-            // pause/cancel/failure: stop using the channel; completion closes it itself after the final force
-            if (meta.status != DownloadStatus.Completed) closeChannel()
+        } catch (t: Throwable) {
+            closeChannel() // pause/cancel/failure; on success complete() forces and closes
+            throw t
         }
     }
 

@@ -33,6 +33,8 @@ class FakeServer(@Volatile var content: ByteArray, port: Int = 0) : AutoCloseabl
     @Volatile var ignoreRangeAnd200 = false
     @Volatile var ignoreRangeAfterFirst = false
     @Volatile var throttleBytesPerSec: Long? = null
+    /** Sleep this long before answering every request (lets a test pause while the probe is in flight). */
+    @Volatile var responseDelayMs = 0L
 
     private val log = CopyOnWriteArrayList<RecordedRequest>()
     val requests: List<RecordedRequest> get() = log.toList()
@@ -72,6 +74,7 @@ class FakeServer(@Volatile var content: ByteArray, port: Int = 0) : AutoCloseabl
         val seq = requestCount.incrementAndGet()
         log += RecordedRequest(ex.requestMethod, ex.requestURI.path, headers, host)
         ex.requestBody.readAllBytes()
+        if (responseDelayMs > 0) Thread.sleep(responseDelayMs)
 
         failStatus?.let { return empty(ex, it) }
         if (ex.requestURI.path == "/loop") {
