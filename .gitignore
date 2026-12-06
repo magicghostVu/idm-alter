@@ -5,3 +5,13 @@ build/
 .kotlin/
 .superpowers/
 local.properties
+.vscode/
+
+# JVM crash logs and heap dumps (dumps can be GBs and may hold credentials from memory)
+hs_err_pid*.log
+*.hprof
+*.log
+
+# OS files
+Thumbs.db
+.DS_Store
