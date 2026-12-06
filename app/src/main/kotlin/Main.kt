@@ -18,7 +18,8 @@ import io.github.humbleui.jwm.App
 import kotlin.system.exitProcess
 
 
-fun main() {
+fun main(args: Array<String>) {
+    if (args.contains("--download")) exitProcess(downloader.app.runHeadless(args))
     App.start {
         val winSize = IntSize(300, 300)
         val app = ApplicationWindow(

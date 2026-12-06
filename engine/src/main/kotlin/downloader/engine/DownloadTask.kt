@@ -107,30 +107,35 @@ class DownloadTask(
     // ---------------------------------------------------------------- lifecycle
 
     private suspend fun run() {
+        // NOTE: no suspension point inside any catch block in this class. GraalVM native-image 22.3 fails to parse
+        // coroutine state machines that suspend inside a handler ("Frame states being merged are incompatible").
         var restarted = false
         while (true) {
-            try {
-                setStatus(DownloadStatus.Probing)
-                prepare()
-                setStatus(DownloadStatus.Downloading)
-                transfer()
-                complete()
-                return
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: ChangedOnServerException) {
+            val failure = attempt() ?: return
+            if (failure is ChangedOnServerException && resumed && !restarted) {
                 // the file on the server is not the one we were resuming: start over once, otherwise give up
-                if (resumed && !restarted) {
-                    restarted = true
-                    withContext(NonCancellable) { wipe() }
-                    continue
-                }
-                fail(e)
-                return
-            } catch (e: Throwable) {
-                fail(e)
-                return
+                restarted = true
+                withContext(NonCancellable) { wipe() }
+                continue
             }
+            fail(failure)
+            return
+        }
+    }
+
+    /** One probe/allocate/transfer/complete pass. Returns null on success, the failure otherwise; cancellation propagates. */
+    private suspend fun attempt(): Throwable? {
+        try {
+            setStatus(DownloadStatus.Probing)
+            prepare()
+            setStatus(DownloadStatus.Downloading)
+            transfer()
+            complete()
+            return null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            return e
         }
     }
 
@@ -299,19 +304,26 @@ class DownloadTask(
         while (true) {
             if (!unknownLength && pos.get(i) > ends[i]) return
             val before = pos.get(i)
-            try {
-                fetch(i, fc)
-                return
-            } catch (e: CancellationException) {
+            var err: Exception = tryFetch(i, fc) ?: return
+            if (err is CancellationException) {
                 currentCoroutineContext().ensureActive() // our own cancellation: propagate; otherwise a channel/timeout cancel
-                failures = retryOrThrow(IOException("connection closed: ${e.message}", e), failures, pos.get(i) > before)
-            } catch (e: Exception) {
-                failures = retryOrThrow(e, failures, pos.get(i) > before)
+                err = IOException("connection closed: ${err.message}", err)
             }
+            failures = retryOrThrow(err, failures, pos.get(i) > before)
             if (!ranged) { // single stream cannot continue: start over from byte 0
                 pos.set(i, starts[i])
                 if (unknownLength) fc.truncate(0)
             }
+        }
+    }
+
+    /** Runs one request for chunk [i]; null when the chunk is complete, otherwise the exception (no suspension in the handler). */
+    private suspend fun tryFetch(i: Int, fc: FileChannel): Exception? {
+        try {
+            fetch(i, fc)
+            return null
+        } catch (e: Exception) {
+            return e
         }
     }
 
@@ -394,19 +406,31 @@ class DownloadTask(
 
     // ---------------------------------------------------------------- helpers
 
+    private class Outcome<T>(val value: T?, val error: Exception?)
+
+    private suspend fun <T> attemptCall(block: suspend () -> T): Outcome<T> {
+        try {
+            return Outcome(block(), null)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return Outcome(null, e)
+        }
+    }
+
     private suspend fun <T> withRetry(block: suspend () -> T): T {
         var failures = 0
         while (true) {
-            try {
-                return block()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (!isRetryable(e)) throw e
-                failures++
-                if (failures > maxRetries) throw IOException("Incomplete download: ${describe(e)}", e)
-                delay(retryDelayMs(failures))
+            val outcome = attemptCall(block)
+            if (outcome.error == null) {
+                @Suppress("UNCHECKED_CAST")
+                return outcome.value as T
             }
+            val err = outcome.error
+            if (!isRetryable(err)) throw err
+            failures++
+            if (failures > maxRetries) throw IOException("Incomplete download: ${describe(err)}", err)
+            delay(retryDelayMs(failures))
         }
     }
 }
