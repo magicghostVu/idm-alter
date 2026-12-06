@@ -82,6 +82,9 @@ class DownloadManager(
     @Synchronized
     private fun task(id: String): DownloadTask? = tasks[id]
 
+    /** Where the file is (or will be) on disk; only final once the download got past probing. */
+    fun destPath(id: String): Path? = task(id)?.snapshotMeta()?.destPath?.let { Path.of(it) }
+
     fun resume(id: String) {
         if (closed) return
         task(id)?.start()

@@ -1,51 +1,38 @@
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material.Button
-import androidx.compose.material.MaterialTheme
-import androidx.compose.material.Text
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.*
-
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.dp
 import club.eridani.compose.jwm.ApplicationWindow
-
+import downloader.app.AppModel
+import downloader.app.runHeadless
+import downloader.app.ui.MainScreen
+import downloader.engine.DownloadManager
+import downloader.engine.Http
 import io.github.humbleui.jwm.App
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
 import kotlin.system.exitProcess
 
-
 fun main(args: Array<String>) {
-    if (args.contains("--download")) exitProcess(downloader.app.runHeadless(args))
-    App.start {
-        val winSize = IntSize(300, 300)
-        val app = ApplicationWindow(
-            onClose = { exitProcess(0) },
-            title = "Downloader",
-            winSize = winSize,
-            winPos = IntSize(600, 600)
-        ) {
+    if (args.contains("--download")) exitProcess(runHeadless(args))
 
-            val count = remember { mutableStateOf(0) }
-            MaterialTheme {
-                Column(Modifier.fillMaxSize(), Arrangement.spacedBy(5.dp)) {
-                    Button(modifier = Modifier.align(Alignment.CenterHorizontally),
-                        onClick = {
-                            count.value++
-                        }) {
-                        Text(if (count.value == 0) "Hello World" else "Clicked ${count.value}!")
-                    }
-                    Button(modifier = Modifier.align(Alignment.CenterHorizontally),
-                        onClick = {
-                            count.value = 0
-                        }) {
-                        Text("Reset")
-                    }
-                }
-            }
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val http = Http()
+    val manager = DownloadManager(DownloadManager.defaultDataDir(), http, scope)
+    manager.load()
+    val model = AppModel(manager, scope)
+    val defaultDir = System.getenv("USERPROFILE")?.let { "$it\\Downloads" } ?: System.getProperty("user.home")
+
+    App.start {
+        ApplicationWindow(
+            onClose = {
+                runBlocking { manager.shutdown() } // pause everything and flush meta before the process ends
+                exitProcess(0)
+            },
+            title = "Downloader",
+            winSize = IntSize(900, 600),
+            winPos = IntSize(200, 100),
+        ) {
+            MainScreen(model, scope, defaultDir)
         }
     }
 }

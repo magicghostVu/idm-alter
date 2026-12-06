@@ -100,6 +100,12 @@ class AppModel(private val manager: DownloadManager, scope: CoroutineScope) {
     fun resume(id: String) = manager.resume(id)
     fun remove(id: String) = manager.remove(id)
 
+    /** Opens Explorer with the downloaded file selected. */
+    fun openFolder(id: String) {
+        val path = manager.destPath(id) ?: return
+        try { ProcessBuilder(explorerSelectCommand(path.toString())).start() } catch (_: Exception) {}
+    }
+
     suspend fun pause(id: String) = manager.pause(id)
     suspend fun cancel(id: String) = manager.cancel(id)
 
@@ -125,3 +131,9 @@ class AppModel(private val manager: DownloadManager, scope: CoroutineScope) {
         )
     }
 }
+
+/**
+ * Command that opens Explorer with [path] selected. `/select,` and the path must be two separate arguments:
+ * as one argument (`/select,"path"` or `/select,path`) Explorer opens Documents whenever the path has a space.
+ */
+fun explorerSelectCommand(path: String): List<String> = listOf("explorer.exe", "/select,", path)

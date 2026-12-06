@@ -80,6 +80,7 @@ class DownloadManagerTest {
             assertEquals("report ü.bin", st.fileName)
             assertEquals(sha256(content), sha256(Files.readAllBytes(dest.resolve("report ü.bin"))))
             assertEquals(DownloadStatus.Completed, MetaStore(data).loadAll().single().status)
+            assertEquals(dest.resolve("report ü.bin"), m.destPath(id))
         }
     }
 

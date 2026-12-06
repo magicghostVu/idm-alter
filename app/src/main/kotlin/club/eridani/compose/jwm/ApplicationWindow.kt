@@ -98,7 +98,8 @@ open class ApplicationWindow(
 
     private fun updateConstrain() {
         windowState?.size = DpSize(window.windowRect.width.dp, window.windowRect.height.dp)
-        composeScene.constraints = Constraints(maxWidth = maxOf(0, window.contentRect.width), maxHeight = maxOf(0, window.contentRect.height))
+        val c = Constraints(maxWidth = maxOf(0, window.contentRect.width), maxHeight = maxOf(0, window.contentRect.height))
+        onEdt { composeScene.constraints = c }
 
     }
 
@@ -109,7 +110,7 @@ open class ApplicationWindow(
             is EventWindowFocusOut -> windowInfo.isWindowFocused = false
 
             is EventFrame -> { window.requestFrame()}
-            is EventFrameSkia ->{ composeScene.render(e.surface.canvas.clear(Color.WHITE), System.nanoTime()) }
+            is EventFrameSkia -> composeScene.renderOnEdt(e.surface.canvas.clear(Color.WHITE), System.nanoTime())
             is EventWindowResize -> {
                 updateConstrain()
             }
@@ -138,27 +139,40 @@ open class ApplicationWindow(
                 }
             }
 
-            is EventMouseButton -> composeScene.sendPointerEvent(
-                eventType = if (e.isPressed) PointerEventType.Press else PointerEventType.Release,
-                position = currentMousePos(),
-                buttons = if (e.isPressed) PointerButtons(e.button._mask) else null
-            )
+            // Compose is only touched on the EDT (see renderOnEdt); positions are read here on the JWM thread.
+            is EventMouseButton -> {
+                val pos = currentMousePos()
+                onEdt {
+                    composeScene.sendPointerEvent(
+                        eventType = if (e.isPressed) PointerEventType.Press else PointerEventType.Release,
+                        position = pos,
+                        buttons = if (e.isPressed) PointerButtons(e.button._mask) else null
+                    )
+                }
+            }
             is EventMouseMove -> {
                 lastEventMouseMove = e
-                composeScene.sendPointerEvent(
-                    eventType = PointerEventType.Move,
-                    position = Offset(e.x.toFloat(), e.y.toFloat()),
-                )
+                onEdt {
+                    composeScene.sendPointerEvent(
+                        eventType = PointerEventType.Move,
+                        position = Offset(e.x.toFloat(), e.y.toFloat()),
+                    )
+                }
             }
-            is EventMouseScroll -> composeScene.sendPointerEvent(
-                eventType = PointerEventType.Scroll,
-                position = currentMousePos(),
-                scrollDelta = Offset(
-                    x = if (e.deltaX != 0f) e.deltaLines else 0f,
-                    y = if (e.deltaY != 0f) e.deltaLines else 0f,
-                )
-            )
-            is EventTextInput -> {
+            is EventMouseScroll -> {
+                val pos = currentMousePos()
+                onEdt {
+                    composeScene.sendPointerEvent(
+                        eventType = PointerEventType.Scroll,
+                        position = pos,
+                        scrollDelta = Offset(
+                            x = if (e.deltaX != 0f) e.deltaLines else 0f,
+                            y = if (e.deltaY != 0f) e.deltaLines else 0f,
+                        )
+                    )
+                }
+            }
+            is EventTextInput -> onEdt {
                 e.text.forEach {
                     composeScene.sendKeyEvent(
                         KeyEvent(
@@ -176,7 +190,7 @@ open class ApplicationWindow(
                 }
             }
 
-            is EventKey -> {
+            is EventKey -> onEdt {
                 composeScene.sendKeyEvent(
                     KeyEvent(
                         JWMAWTKeyEvent(

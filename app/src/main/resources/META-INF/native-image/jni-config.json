@@ -258,7 +258,15 @@
 },
 {
   "name":"java.awt.event.KeyEvent",
-  "fields":[{"name":"isProxyActive"}]
+  "fields":[
+    {"name":"extendedKeyCode"}, 
+    {"name":"isProxyActive"}, 
+    {"name":"keyChar"}, 
+    {"name":"keyCode"}, 
+    {"name":"primaryLevelUnicode"}, 
+    {"name":"rawCode"}, 
+    {"name":"scancode"}
+  ]
 },
 {
   "name":"java.awt.geom.AffineTransform",
@@ -619,6 +627,10 @@
 {
   "name":"sun.awt.image.VolatileSurfaceManager",
   "fields":[{"name":"sdCurrent"}]
+},
+{
+  "name":"sun.awt.windows.WClipboard",
+  "methods":[{"name":"lostSelectionOwnershipImpl","parameterTypes":[] }]
 },
 {
   "name":"sun.awt.windows.WComponentPeer",
