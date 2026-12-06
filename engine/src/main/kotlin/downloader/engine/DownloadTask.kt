@@ -78,6 +78,9 @@ class DownloadTask(
         m.status, m.fileName, m.totalSize, downloaded, bps, m.error, m.chunks.size.coerceAtLeast(if (m.status == DownloadStatus.Completed) 1 else 0),
     )
 
+    /** Current meta including live chunk positions (what a checkpoint would write). */
+    fun snapshotMeta(): DownloadMeta = if (starts.isNotEmpty()) meta.copy(chunks = snapshot()) else meta
+
     @Synchronized
     fun start() {
         val j = job
@@ -163,7 +166,6 @@ class DownloadTask(
         val dir = Path.of(meta.destPath).toAbsolutePath().parent
         withContext(NonCancellable) {
             val name = FileNames.suggest(p.fileNameHint, p.finalUrl)
-            val dest = FileNames.uniqueIn(dir, name)
             val total = p.totalSize
             val canRange = p.rangeSupported && total != null && total > 0
             ranged = canRange
@@ -174,10 +176,7 @@ class DownloadTask(
                 canRange -> ChunkPlanner.plan(total, meta.connections)
                 else -> listOf(Chunk(0, total - 1, 0))
             }
-            val fc = when (total) {
-                null -> FileChannel.open(dest, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
-                else -> FileAllocator.allocate(dest, total, freeSpace)
-            }
+            val (dest, fc) = createFile(dir, name, total)
             channel = fc
             meta = meta.copy(
                 finalUrl = p.finalUrl, fileName = dest.fileName.toString(), destPath = dest.toString(),
@@ -217,6 +216,20 @@ class DownloadTask(
         meta = meta.copy(chunks = emptyList(), etag = null, lastModified = null, totalSize = null, finalUrl = null, rangeSupported = false)
         layout(emptyList())
         resumed = false
+    }
+
+    /** Picks a free name and creates the file; another download may take the name between the check and the create, so retry. */
+    private fun createFile(dir: Path, name: String, total: Long?): Pair<Path, FileChannel> {
+        while (true) {
+            val dest = FileNames.uniqueIn(dir, name)
+            try {
+                val fc = if (total == null) FileChannel.open(dest, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+                else FileAllocator.allocate(dest, total, freeSpace)
+                return dest to fc
+            } catch (_: java.nio.file.FileAlreadyExistsException) {
+                // lost the race for this name: pick the next one
+            }
+        }
     }
 
     private fun layout(chunks: List<Chunk>) {
