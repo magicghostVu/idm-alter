@@ -1,6 +1,7 @@
 import androidx.compose.ui.unit.IntSize
 import club.eridani.compose.jwm.ApplicationWindow
 import downloader.app.AppModel
+import downloader.app.bridge.BrowserBridge
 import downloader.app.runHeadless
 import downloader.app.ui.MainScreen
 import downloader.engine.AppLog
@@ -27,6 +28,8 @@ fun main(args: Array<String>) {
     val http = Http()
     val manager = DownloadManager(DownloadManager.defaultDataDir(), http, scope)
     manager.load()
+    val bridge = BrowserBridge()
+    bridge.start() // false = port taken: the app just runs without the browser bridge (already logged)
     val model = AppModel(manager, scope)
     val defaultDir = System.getenv("USERPROFILE")?.let { "$it\\Downloads" } ?: System.getProperty("user.home")
 
@@ -34,7 +37,7 @@ fun main(args: Array<String>) {
         ApplicationWindow(
             onClose = {
                 // pause everything and flush meta before the process ends; the window must close even if that throws
-                try { runBlocking { manager.shutdown() } } finally { crashLog.info("exit"); AppLog.shutdown(); exitProcess(0) }
+                try { bridge.stop(); runBlocking { manager.shutdown() } } finally { crashLog.info("exit"); AppLog.shutdown(); exitProcess(0) }
             },
             title = "Downloader",
             winSize = IntSize(900, 600),
