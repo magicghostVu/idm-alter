@@ -8,5 +8,5 @@ object BridgeConfig {
     const val PROTOCOL_VERSION = 1
 
     /** Id of our unpacked extension, derived from the `key` in `extension/manifest.json` (checked by a test). */
-    const val EXTENSION_ID = "set-in-task-4"
+    const val EXTENSION_ID = "nkaadhpibomhcikfdagcnmlalimkhood"
 }
