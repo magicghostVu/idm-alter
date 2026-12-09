@@ -2,6 +2,7 @@ import androidx.compose.ui.unit.IntSize
 import club.eridani.compose.jwm.ApplicationWindow
 import downloader.app.AppModel
 import downloader.app.bridge.BrowserBridge
+import downloader.app.bridge.ManagerAddSink
 import downloader.app.runHeadless
 import downloader.app.ui.MainScreen
 import downloader.engine.AppLog
@@ -12,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
+import java.nio.file.Path
 import java.util.logging.Level
 import java.util.logging.Logger
 import kotlin.system.exitProcess
@@ -28,10 +30,11 @@ fun main(args: Array<String>) {
     val http = Http()
     val manager = DownloadManager(DownloadManager.defaultDataDir(), http, scope)
     manager.load()
-    val bridge = BrowserBridge()
-    bridge.start() // false = port taken: the app just runs without the browser bridge (already logged)
     val model = AppModel(manager, scope)
     val defaultDir = System.getenv("USERPROFILE")?.let { "$it\\Downloads" } ?: System.getProperty("user.home")
+    // browser downloads go to the default folder with 4 connections and no speed limit
+    val bridge = BrowserBridge(ManagerAddSink(manager, Path.of(defaultDir)))
+    bridge.start() // false = port taken: the app just runs without the browser bridge (already logged)
 
     App.start {
         ApplicationWindow(

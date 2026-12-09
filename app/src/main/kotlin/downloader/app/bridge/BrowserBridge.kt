@@ -4,10 +4,12 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.URI
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.logging.Level
 import java.util.logging.Logger
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /** Why a request was refused. [word] is the only thing logged about it. */
 enum class Rejection(val status: Int, val word: String) {
@@ -24,6 +26,7 @@ enum class Rejection(val status: Int, val word: String) {
  * Never logs URLs, headers, cookies or exception messages (see CLAUDE.md "Logs hold ids, hosts, sizes and class names only").
  */
 class BrowserBridge(
+    private val sink: AddSink,
     private val port: Int = BridgeConfig.PORT,
     private val extensionId: String = BridgeConfig.EXTENSION_ID,
 ) {
@@ -69,14 +72,11 @@ class BrowserBridge(
             if (refused != null) return reject(ex, refused)
             when (ex.requestURI.path) {
                 "/ping" -> reply(ex, 200, """{"app":"downloader","v":${BridgeConfig.PROTOCOL_VERSION}}""")
-                "/add" -> {
-                    readBounded(ex) ?: return reject(ex, Rejection.TooLarge)
-                    reply(ex, 501, null) // Task 3
-                }
+                "/add" -> add(ex)
             }
         } catch (e: Exception) {
             log.warning("bridge: handler failed (${e.javaClass.simpleName})")
-            runCatching { reply(ex, 500, null) }
+            runCatching { reply(ex, 500, """{"ok":false}""") }
         } finally {
             ex.close()
         }
@@ -113,6 +113,38 @@ class BrowserBridge(
         val bytes = ex.requestBody.readNBytes(BridgeConfig.MAX_BODY_BYTES + 1)
         return if (bytes.size > BridgeConfig.MAX_BODY_BYTES) null else bytes
     }
+
+    private fun add(ex: HttpExchange) {
+        val body = readBounded(ex) ?: return reject(ex, Rejection.TooLarge)
+        val req = try {
+            BrowserAdd.parse(String(body, Charsets.UTF_8))
+        } catch (e: IllegalArgumentException) {
+            log.info("bridge: rejected (body)")
+            return reply(ex, 400, failure(e.message))
+        }
+        val result = try {
+            sink.add(req)
+        } catch (e: IllegalStateException) {
+            log.info("bridge: rejected (shutting down)")
+            return reply(ex, 503, failure("The app is shutting down"))
+        }
+        when (result) {
+            is AddResult.Added -> {
+                // host only: the URL's path and query can hold tokens
+                log.info("bridge: add accepted id=${result.id} host=${hostOf(req.url)}")
+                reply(ex, 200, buildJsonObject { put("ok", true); put("id", result.id) }.toString())
+            }
+            is AddResult.Rejected -> {
+                log.info("bridge: rejected (url)")
+                reply(ex, 400, failure(result.message))
+            }
+        }
+    }
+
+    private fun hostOf(url: String): String = runCatching { URI(url.trim()).host }.getOrNull() ?: "?"
+
+    private fun failure(message: String?): String =
+        buildJsonObject { put("ok", false); put("error", message ?: "The request was refused") }.toString()
 
     private fun reject(ex: HttpExchange, why: Rejection) {
         log.info("bridge: rejected (${why.word})")

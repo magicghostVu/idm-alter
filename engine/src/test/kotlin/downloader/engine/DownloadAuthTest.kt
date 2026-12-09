@@ -81,6 +81,22 @@ class DownloadAuthTest {
     }
 
     @Test
+    fun `Referer and User-Agent headers reach the server`(@TempDir data: Path, @TempDir dest: Path) {
+        val s = FakeServer(Random(74).nextBytes(4 * MIB))
+        val env = Env(data, dest)
+        run(env, s) {
+            val m = env.manager()
+            val headers = mapOf("Referer" to "http://ref.example/p", "User-Agent" to "TestBrowser/1.0")
+            val id = m.add(s.url, dest, RequestOptions(headers = headers))
+            assertEquals(DownloadStatus.Completed, m.await(id, DownloadStatus.Completed).status)
+            assertTrue(s.requests.isNotEmpty())
+            // the browser bridge relies on this: Ktor's Java engine must not replace the User-Agent we pass
+            assertTrue(s.requests.all { it.headers["referer"] == "http://ref.example/p" && it.headers["user-agent"] == "TestBrowser/1.0" },
+                s.requests.map { it.headers["user-agent"] }.toString())
+        }
+    }
+
+    @Test
     fun `credentials survive a restart`(@TempDir data: Path, @TempDir dest: Path) {
         val content = Random(73).nextBytes(8 * MIB)
         val s = FakeServer(content).also { it.requiredAuth = "Bearer keep"; it.throttleBytesPerSec = 1L * MIB }
