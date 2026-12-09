@@ -5,7 +5,7 @@ Compose Desktop on JWM (not AWT) compiled to a native Windows exe with GraalVM. 
 
 ## Layout
 - `engine/`: pure Kotlin/JVM download engine (Ktor Java client, segmented `Range` download, sparse files, meta checkpoints, resume). Tests use a JDK `HttpServer` (`FakeServer`).
-- `app/`: Compose UI on JWM, native-image config, headless mode (`--download <url> --out <dir> [--auth-bearer ..] [--cookie ..] [--connections N] [--result <file>]`). `club/eridani/compose/jwm/` and `androidx/` are the JWM glue copied from a template.
+- `app/`: Compose UI on JWM, native-image config, headless mode (`--download <url> --out <dir> [--auth-bearer ..] [--cookie ..] [--connections N] [--result <file>]`). `club/eridani/compose/jwm/` and `androidx/` are the JWM glue copied from a template (see "Third-party sources").
 - `tools/server.js`: Range test server (`node tools/server.js <file> [port] [MB/s]`, env `REQUIRE_AUTH="Bearer x"`). `tools/native-smoke.ps1 -Exe <exe>`: native smoke test.
 
 ## Daily workflow: JVM first
@@ -34,6 +34,10 @@ Develop and test on the JVM; build native only when you need it.
 - **Sparse files:** the destination is allocated up front with `StandardOpenOption.SPARSE`, so a crashed or paused download costs no disk until written; `fsutil sparse queryflag` shows the flag (checked by the smoke test). Free space is checked before allocating.
 - **Resume:** meta (`%APPDATA%\downloader\downloads\<id>.json`, atomic temp+rename) is checkpointed every 2 s after `force(false)`; unfinished downloads load as Paused; resume sends `If-Range` (strong ETag, else Last-Modified); a 200 while resuming wipes and restarts once. Credentials go only to the original host and are dropped after a cross-host redirect.
 - **JWM input:** typing works on the native exe; results and caveats in `docs/notes/jwm-input.md`.
+
+## Third-party sources
+- `app/src/main/kotlin/club/eridani/compose/jwm/`, `app/src/main/kotlin/androidx/`, `app/script/disableTerminal.bat`, the initial `META-INF/native-image/` config and the Gradle wrapper setup come from https://github.com/esp-er/compose-graal-hello (branch `main`). Its README credits the Compose-on-JWM glue code to GitHub user `@smallshen`. That repo has no LICENSE file (checked via GitHub API on 2026-12-09), so the glue has no stated license: confirm one with the authors before distributing the exe or publishing the repo. The glue files carry no copyright header; `RenderOnEdt.kt` and the EDT rendering in `ApplicationWindow.kt` are this project's own changes.
+- JWM itself is a normal dependency (`io.github.humbleui:jwm:0.4.13`, Apache-2.0): https://github.com/HumbleUI/JWM. It does not contain the glue.
 
 ## Test hygiene
 - Never take full-screen screenshots while working: capture the app window only.
