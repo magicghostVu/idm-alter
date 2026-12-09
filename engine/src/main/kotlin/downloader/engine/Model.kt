@@ -55,4 +55,6 @@ data class DownloadMeta(
     val createdAt: Long,
     val completedAt: Long? = null,
     val request: RequestOptions = RequestOptions(),
+    /** Bytes per second for the whole download; null = unlimited. */
+    val speedLimit: Long? = null,
 )

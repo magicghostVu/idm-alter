@@ -1,6 +1,7 @@
 # Native smoke test for downloader.exe. Usage: powershell -File tools\native-smoke.ps1 -Exe app\build\native\nativeCompile\downloader.exe
 # 1. headless download of a 64 MiB file through tools\server.js (Range, throttled), SHA-256 must match, file must be sparse-flagged
-# 2. the exe in normal mode keeps a window alive for 5 s
+# 2. the exe in normal mode keeps a window alive for 5 s (runs last)
+# 3. the same download with --limit 16384 (16 MiB/s) must take at least 3 s and still match the hash
 # Exits non-zero on any mismatch.
 param(
     [Parameter(Mandatory = $true)][string]$Exe,
@@ -49,6 +50,25 @@ try {
         # 64 MiB at 20 MB/s per connection over 4 connections is ~1 s; a zero-fill stall would add seconds
         if ($sw.ElapsedMilliseconds -gt 15000) { Fail "download took $($sw.ElapsedMilliseconds) ms: suspicious stall" }
     } else { Fail "no output file at $dest" }
+
+    # --- 3. limited headless download: --limit is KB/s, so 16384 = 16 MiB/s and 64 MiB must take about 4 s (unlimited took ~1 s)
+    $out3 = Join-Path $work 'out-limited'
+    $result3 = Join-Path $work 'result-limited.txt'
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $p = Start-Process $Exe -ArgumentList @('--download', "http://localhost:$Port/f", '--out', $out3, '--result', $result3, '--limit', '16384') -PassThru -Wait
+    $sw.Stop()
+    if (-not (Test-Path $result3)) { Fail "limited run wrote no result file (exit code $($p.ExitCode))" }
+    else {
+        $line = (Get-Content $result3 -Raw).Trim()
+        Write-Host "limited exe said: $line  (wall clock $($sw.ElapsedMilliseconds) ms, exit $($p.ExitCode))"
+        if ($p.ExitCode -ne 0 -or -not $line.StartsWith('OK ')) { Fail "limited download did not succeed" }
+    }
+    $dest3 = Join-Path $out3 'f'
+    if (Test-Path $dest3) {
+        if ((Get-FileHash $dest3 -Algorithm SHA256).Hash -ne $want) { Fail "limited download: SHA-256 mismatch" } else { Write-Host "limited SHA-256 matches" }
+        if ($sw.ElapsedMilliseconds -lt 3000) { Fail "limited download took only $($sw.ElapsedMilliseconds) ms: the speed limit is not applied" }
+        if ($sw.ElapsedMilliseconds -gt 15000) { Fail "limited download took $($sw.ElapsedMilliseconds) ms: far slower than the limit" }
+    } else { Fail "no output file at $dest3" }
 
     # --- 2. window mode
     $w = Start-Process $Exe -PassThru

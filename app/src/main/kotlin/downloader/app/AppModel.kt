@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import java.math.BigInteger
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
 
@@ -22,11 +23,24 @@ enum class AuthKind { None, Basic, Bearer }
 data class AddRequest(
     val url: String, val dir: String, val authKind: AuthKind, val user: String, val secret: String,
     val headersText: String, val cookie: String, val connections: String,
+    /** Speed limit in KB/s (1 KB = 1024 bytes); empty = unlimited. */
+    val speedLimitKb: String = "",
 )
 
 object AddRequestParser {
     // Headers the JDK HttpClient refuses to send; rejecting them here gives a clear message instead of a failed download.
     private val restricted = setOf("host", "content-length", "connection", "expect", "upgrade", "transfer-encoding")
+
+    /** KB/s text to bytes per second; blank = null (unlimited). The failure message is meant for the form. */
+    fun parseSpeedLimit(text: String): Result<Long?> = runCatching {
+        val t = text.trim()
+        if (t.isEmpty()) return@runCatching null
+        require(Regex("-?[0-9]+").matches(t)) { "Speed limit must be a whole number of KB/s" }
+        val kb = BigInteger(t)
+        require(kb >= BigInteger.ONE) { "Speed limit must be at least 1 KB/s" }
+        require(kb <= BigInteger.valueOf(Long.MAX_VALUE / 1024)) { "Speed limit is too large" }
+        kb.toLong() * 1024
+    }
 
     fun parse(r: AddRequest): Result<Pair<RequestOptions, Int>> = runCatching {
         val conns = r.connections.trim().let { c ->
@@ -87,10 +101,11 @@ class AppModel(private val manager: DownloadManager, scope: CoroutineScope) {
     /** Returns an error message to show in the form, or null when the download was added. */
     fun add(r: AddRequest): String? {
         val (options, conns) = AddRequestParser.parse(r).getOrElse { return it.message }
+        val speedLimit = AddRequestParser.parseSpeedLimit(r.speedLimitKb).getOrElse { return it.message }
         if (r.dir.isBlank()) return "Enter a save folder"
         val dir = try { Path.of(r.dir.trim()) } catch (_: InvalidPathException) { return "The save folder is not a valid path" }
         return try {
-            manager.add(r.url, dir, options, conns)
+            manager.add(r.url, dir, options, conns, speedLimit)
             null
         } catch (e: IllegalArgumentException) {
             e.message ?: "Cannot add this download"

@@ -47,10 +47,11 @@ fun AddDialog(model: AppModel, defaultDir: String, onClose: () -> Unit) {
     var headers by remember { mutableStateOf("") }
     var cookie by remember { mutableStateOf("") }
     var connections by remember { mutableStateOf("4") }
+    var speedLimit by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
     fun submit() {
-        val req = AddRequest(url, dir, kind, user, secret, headers, cookie, connections)
+        val req = AddRequest(url, dir, kind, user, secret, headers, cookie, connections, speedLimit)
         error = model.add(req)
         if (error == null) onClose()
     }
@@ -91,6 +92,10 @@ fun AddDialog(model: AppModel, defaultDir: String, onClose: () -> Unit) {
                     )
                     TextField(cookie, { cookie = it }, label = { Text("Cookie") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     TextField(connections, { connections = it }, label = { Text("Số kết nối (1–16, mặc định 4)") }, singleLine = true, modifier = Modifier.width(260.dp))
+                    TextField(
+                        speedLimit, { speedLimit = it; error = null }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Giới hạn tốc độ (KB/s, để trống = không giới hạn)") },
+                    )
                 }
                 error?.let { Text(it, color = MaterialTheme.colors.error) }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {

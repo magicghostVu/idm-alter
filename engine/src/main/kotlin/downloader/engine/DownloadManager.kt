@@ -51,7 +51,9 @@ class DownloadManager(
 
     /** Validates, registers and starts a download; returns its id. Throws IllegalArgumentException with a readable message. */
     @Synchronized
-    fun add(url: String, destDir: Path, options: RequestOptions = RequestOptions(), connections: Int = 4): String {
+    fun add(
+        url: String, destDir: Path, options: RequestOptions = RequestOptions(), connections: Int = 4, speedLimit: Long? = null,
+    ): String {
         check(!closed) { "The download manager is shut down" }
         val clean = url.trim()
         val uri = try { URI(clean) } catch (_: Exception) { throw IllegalArgumentException("Not a valid link: $clean") }
@@ -59,6 +61,7 @@ class DownloadManager(
         require(scheme == "http" || scheme == "https") { "Only http:// and https:// links are supported" }
         require(!uri.host.isNullOrBlank()) { "The link has no host name" }
         require(connections in 1..16) { "Connections must be between 1 and 16" }
+        requireValidSpeedLimit(speedLimit)
         try {
             Files.createDirectories(destDir)
         } catch (e: Exception) {
@@ -69,6 +72,7 @@ class DownloadManager(
         val meta = DownloadMeta(
             id = id, url = clean, fileName = placeholder, destPath = destDir.resolve(placeholder).toString(),
             connections = connections, status = DownloadStatus.Paused, createdAt = System.currentTimeMillis(), request = options,
+            speedLimit = speedLimit,
         )
         store.save(meta) // so an app crash during probing still leaves a resumable entry
         val task = newTask(meta)
@@ -84,6 +88,15 @@ class DownloadManager(
 
     /** Where the file is (or will be) on disk; only final once the download got past probing. */
     fun destPath(id: String): Path? = task(id)?.snapshotMeta()?.destPath?.let { Path.of(it) }
+
+    /** Speed limit of a download in bytes per second; null = unlimited (or unknown id). */
+    fun speedLimit(id: String): Long? = task(id)?.speedLimit
+
+    /** Changes the limit while the download runs (or is idle) and saves it. Throws IllegalArgumentException below 1 KB/s. */
+    suspend fun setSpeedLimit(id: String, bps: Long?) {
+        requireValidSpeedLimit(bps)
+        task(id)?.setSpeedLimit(bps)
+    }
 
     fun resume(id: String) {
         if (closed) return

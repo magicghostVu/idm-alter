@@ -21,6 +21,8 @@ class HeadlessArgs(
     val options: RequestOptions,
     val connections: Int,
     val resultFile: String?,
+    /** Bytes per second (`--limit` is in KB/s); null = unlimited. */
+    val speedLimit: Long? = null,
 ) {
     companion object {
         fun parse(args: Array<String>): Result<HeadlessArgs> = runCatching {
@@ -33,7 +35,8 @@ class HeadlessArgs(
             val out = value("--out") ?: error("--out <dir> is required")
             val conns = value("--connections")?.let { it.toIntOrNull() ?: error("--connections must be a number") } ?: 4
             val auth = value("--auth-bearer")?.let { Auth.Bearer(it) } ?: Auth.None
-            HeadlessArgs(url, out, RequestOptions(auth = auth, cookie = value("--cookie")), conns, value("--result"))
+            val limit = value("--limit")?.let { AddRequestParser.parseSpeedLimit(it).getOrThrow() }
+            HeadlessArgs(url, out, RequestOptions(auth = auth, cookie = value("--cookie")), conns, value("--result"), limit)
         }
     }
 }
@@ -50,7 +53,7 @@ fun runHeadless(args: Array<String>): Int {
             Http().use { http ->
                 val manager = DownloadManager(dataDir, http, scope)
                 val id = try {
-                    manager.add(a.url, Path.of(a.outDir), a.options, a.connections)
+                    manager.add(a.url, Path.of(a.outDir), a.options, a.connections, a.speedLimit)
                 } catch (e: IllegalArgumentException) {
                     return@runBlocking report(a.resultFile, "FAILED ${e.message}", 1)
                 }

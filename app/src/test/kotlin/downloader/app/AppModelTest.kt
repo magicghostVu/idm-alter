@@ -29,6 +29,22 @@ class AddRequestParserTest {
     ) = AddRequest(url, dir, kind, user, secret, headers, cookie, connections)
 
     @Test
+    fun `speed limit text is KB per second converted to bytes, empty means unlimited`() {
+        assertNull(AddRequestParser.parseSpeedLimit("").getOrThrow())
+        assertNull(AddRequestParser.parseSpeedLimit("   ").getOrThrow())
+        assertEquals(524288L, AddRequestParser.parseSpeedLimit("512").getOrThrow())
+        assertEquals(1024L, AddRequestParser.parseSpeedLimit(" 1 ").getOrThrow())
+    }
+
+    @Test
+    fun `bad speed limit text fails with a clear message`() {
+        fun msg(t: String) = AddRequestParser.parseSpeedLimit(t).exceptionOrNull()!!.message
+        for (t in listOf("abc", "0.5", "1e3")) assertEquals("Speed limit must be a whole number of KB/s", msg(t), t)
+        for (t in listOf("0", "-5")) assertEquals("Speed limit must be at least 1 KB/s", msg(t), t)
+        for (t in listOf("99999999999999999999", "9007199254740993")) assertEquals("Speed limit is too large", msg(t), t)
+    }
+
+    @Test
     fun `headers text one per line blank lines ignored values trimmed`() {
         val (opts, conns) = AddRequestParser.parse(req(headers = "X-A: 1\n\nX-B:  two \r\nX-C: a:b")).getOrThrow()
         assertEquals(mapOf("X-A" to "1", "X-B" to "two", "X-C" to "a:b"), opts.headers)
@@ -103,6 +119,19 @@ class AppModelTest {
         assertNotNull(e.model.add(AddRequest("http://h/f", dest.toString(), AuthKind.None, "", "", "bad header", "", "")))
         assertNotNull(e.model.add(AddRequest("http://h/f", "  ", AuthKind.None, "", "", "", "", "")))
         assertTrue(e.manager.downloads.value.isEmpty())
+    }
+
+    @Test
+    fun `add with a bad speed limit returns the message and adds nothing`(@TempDir data: Path, @TempDir dest: Path) = withEnv(data) { e ->
+        val msg = e.model.add(AddRequest("http://localhost:1/f", dest.toString(), AuthKind.None, "", "", "", "", "", speedLimitKb = "abc"))
+        assertEquals("Speed limit must be a whole number of KB/s", msg)
+        assertTrue(e.manager.downloads.value.isEmpty())
+    }
+
+    @Test
+    fun `add with a speed limit passes it to the manager`(@TempDir data: Path, @TempDir dest: Path) = withEnv(data) { e ->
+        assertNull(e.model.add(AddRequest("http://localhost:1/f", dest.toString(), AuthKind.None, "", "", "", "", "", speedLimitKb = "512")))
+        assertEquals(524288L, e.manager.speedLimit(e.manager.downloads.value.single().id))
     }
 
     @Test

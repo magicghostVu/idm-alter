@@ -60,6 +60,7 @@ class DownloadTask(
 
     @Volatile private var meta: DownloadMeta = initial
     private val speed = SpeedMeter()
+    private val limiter = SpeedLimiter(initial.speedLimit)
     private val _state = MutableStateFlow(stateOf(initial, downloaded = initial.chunks.sumOf { it.pos - it.start }.coerceAtLeast(0)))
     val state: StateFlow<DownloadState> = _state
 
@@ -79,7 +80,18 @@ class DownloadTask(
     )
 
     /** Current meta including live chunk positions (what a checkpoint would write). */
-    fun snapshotMeta(): DownloadMeta = if (starts.isNotEmpty()) meta.copy(chunks = snapshot()) else meta
+    fun snapshotMeta(): DownloadMeta =
+        (if (starts.isNotEmpty()) meta.copy(chunks = snapshot()) else meta).copy(speedLimit = limiter.bytesPerSec)
+
+    /** Current speed limit in bytes per second; null = unlimited. */
+    val speedLimit: Long? get() = limiter.bytesPerSec
+
+    /** Changes the limit of a running or idle download; takes effect within a fraction of a second and is saved. */
+    suspend fun setSpeedLimit(bps: Long?) {
+        requireValidSpeedLimit(bps)
+        limiter.bytesPerSec = bps
+        saveMeta(meta)
+    }
 
     @Synchronized
     fun start() {
@@ -259,7 +271,8 @@ class DownloadTask(
      */
     private suspend fun saveMeta(m: DownloadMeta): Boolean {
         try {
-            withContext(Dispatchers.IO) { store.save(m) }
+            // the limiter holds the live value; stamping it here keeps checkpoints from writing back a stale limit
+            withContext(Dispatchers.IO) { store.save(m.copy(speedLimit = limiter.bytesPerSec)) }
             return true
         } catch (e: CancellationException) {
             throw e
@@ -373,16 +386,25 @@ class DownloadTask(
             val buf = ByteArray(64 * 1024)
             var p = start
             while (unknownLength || p <= ends[i]) {
-                val want = if (unknownLength) buf.size else minOf(buf.size.toLong(), ends[i] - p + 1).toInt()
+                val cap = limiter.maxChunk(buf.size)
+                val want = if (unknownLength) cap else minOf(cap.toLong(), ends[i] - p + 1).toInt()
                 val n = withTimeout(stallTimeoutMs) { body.readAvailable(buf, 0, want) }
                 if (n < 0) break
                 if (n == 0) continue
-                val bb = ByteBuffer.wrap(buf, 0, n)
-                var w = p
-                while (bb.hasRemaining()) w += fc.write(bb, w)
-                p += n
-                pos.set(i, p)
-                speed.add(n.toLong())
+                // Pay for and write the bytes in slices of at most maxChunk: after the limit was lowered, a big read taken
+                // earlier is then delivered steadily instead of in one long sleep followed by one big write.
+                var off = 0
+                while (off < n) {
+                    val s = minOf(n - off, limiter.maxChunk(buf.size))
+                    limiter.acquire(s)
+                    val bb = ByteBuffer.wrap(buf, off, s)
+                    var w = p
+                    while (bb.hasRemaining()) w += fc.write(bb, w)
+                    p += s
+                    off += s
+                    pos.set(i, p)
+                    speed.add(s.toLong())
+                }
             }
             if (unknownLength) {
                 fc.truncate(p)

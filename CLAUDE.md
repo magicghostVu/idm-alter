@@ -4,7 +4,7 @@ Compose Desktop on JWM (not AWT) compiled to a native Windows exe with GraalVM. 
 `docs/superpowers/specs/2026-12-06-download-manager-design.md`, `docs/superpowers/plans/2026-12-06-download-manager.md`.
 
 ## Layout
-- `engine/`: pure Kotlin/JVM download engine (Ktor Java client, segmented `Range` download, sparse files, meta checkpoints, resume). Tests use a JDK `HttpServer` (`FakeServer`).
+- `engine/`: pure Kotlin/JVM download engine (Ktor Java client, segmented `Range` download, sparse files, meta checkpoints, resume, per-download speed limit). Tests use a JDK `HttpServer` (`FakeServer`). The speed limit is `SpeedLimiter`, called from `DownloadTask.fetch` and shared by all connections of one download: bytes/s in the engine (`DownloadMeta.speedLimit`, null = unlimited, minimum 1 KB/s), KB/s with 1 KB = 1024 B in the UI field and in `--limit`; `DownloadManager.setSpeedLimit` changes it while the download runs. There is no global limit, queue or cap on concurrent downloads yet; there is no per-row editing in the UI (only the Add dialog sets it).
 - `app/`: Compose UI on JWM, native-image config, headless mode (`--download <url> --out <dir> [--auth-bearer ..] [--cookie ..] [--connections N] [--result <file>]`). `club/eridani/compose/jwm/` and `androidx/` are the JWM glue copied from a template (see "Third-party sources").
 - `tools/server.js`: Range test server (`node tools/server.js <file> [port] [MB/s]`, env `REQUIRE_AUTH="Bearer x"`). `tools/native-smoke.ps1 -Exe <exe>`: native smoke test.
 

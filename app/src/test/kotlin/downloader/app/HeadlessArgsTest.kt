@@ -30,6 +30,14 @@ class HeadlessArgsTest {
     }
 
     @Test
+    fun `limit is KB per second converted to bytes and optional`() {
+        assertEquals(524288L, HeadlessArgs.parse(arrayOf("--download", "http://h/f", "--out", "d", "--limit", "512")).getOrThrow().speedLimit)
+        assertNull(HeadlessArgs.parse(arrayOf("--download", "http://h/f", "--out", "d")).getOrThrow().speedLimit)
+        assertTrue(HeadlessArgs.parse(arrayOf("--download", "http://h/f", "--out", "d", "--limit", "x")).isFailure)
+        assertTrue(HeadlessArgs.parse(arrayOf("--download", "http://h/f", "--out", "d", "--limit", "0")).isFailure)
+    }
+
+    @Test
     fun `missing out or bad connections is a failure with a message`() {
         assertTrue(HeadlessArgs.parse(arrayOf("--download", "http://h/f")).exceptionOrNull()!!.message!!.contains("--out"))
         assertTrue(HeadlessArgs.parse(arrayOf("--download", "http://h/f", "--out", "d", "--connections", "x")).isFailure)

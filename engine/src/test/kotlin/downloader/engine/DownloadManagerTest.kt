@@ -243,4 +243,84 @@ class DownloadManagerTest {
             assertEquals(sha256(c2), sha256(Files.readAllBytes(dest2.resolve("file.bin"))))
         }
     }
+
+    @Test
+    fun `add rejects a speed limit below the minimum and creates nothing`(@TempDir data: Path, @TempDir dest: Path) {
+        val env = Env(data, dest)
+        run(env) {
+            val m = env.manager()
+            val e = assertFailsWith<IllegalArgumentException> { m.add("http://localhost/x", dest, speedLimit = 100) }
+            assertTrue(e.message!!.contains("1 KB/s"), e.message)
+            assertTrue(m.downloads.value.isEmpty())
+            assertTrue(MetaStore(data).loadAll().isEmpty())
+        }
+    }
+
+    @Test
+    fun `add with a limit stores it and the download is limited`(@TempDir data: Path, @TempDir dest: Path) {
+        val content = Random(60).nextBytes(1 * MIB)
+        val s = FakeServer(content)
+        val env = Env(data, dest)
+        run(env, s) {
+            val m = env.manager()
+            val t0 = System.nanoTime()
+            val id = m.add(s.url, dest, speedLimit = 512L * 1024)
+            assertEquals(512L * 1024, m.speedLimit(id))
+            assertEquals(512L * 1024, MetaStore(data).loadAll().single().speedLimit)
+            val st = m.status(id, DownloadStatus.Completed)
+            val ms = (System.nanoTime() - t0) / 1_000_000
+            assertEquals(DownloadStatus.Completed, st.status, st.error)
+            assertTrue(ms >= 1000, "took only $ms ms")
+            assertEquals(sha256(content), sha256(Files.readAllBytes(dest.resolve("file.bin"))))
+        }
+    }
+
+    @Test
+    fun `setSpeedLimit changes a running download and persists`(@TempDir data: Path, @TempDir dest: Path) {
+        val content = Random(61).nextBytes(4 * MIB)
+        val s = FakeServer(content)
+        val env = Env(data, dest)
+        run(env, s) {
+            val m = env.manager()
+            val id = m.add(s.url, dest, speedLimit = 256L * 1024)
+            m.progress(id, 1)
+            delay(500)
+            m.setSpeedLimit(id, null)
+            assertEquals(null, m.speedLimit(id))
+            m.status(id, DownloadStatus.Completed)
+            assertEquals(null, MetaStore(data).loadAll().single().speedLimit)
+            assertEquals(sha256(content), sha256(Files.readAllBytes(dest.resolve("file.bin"))))
+        }
+    }
+
+    @Test
+    fun `speed limit of an unknown id is ignored`(@TempDir data: Path, @TempDir dest: Path) {
+        val env = Env(data, dest)
+        run(env) {
+            val m = env.manager()
+            m.setSpeedLimit("nope", 5000)
+            assertEquals(null, m.speedLimit("nope"))
+        }
+    }
+
+    @Test
+    fun `limit survives restart`(@TempDir data: Path, @TempDir dest: Path) {
+        val content = Random(62).nextBytes(1 * MIB)
+        val s = FakeServer(content)
+        val env = Env(data, dest)
+        run(env, s) {
+            val m1 = env.manager()
+            val id = m1.add(s.url, dest, speedLimit = 200_000)
+            m1.progress(id, 1)
+            m1.pause(id)
+            m1.shutdown()
+            val m2 = env.manager()
+            m2.load()
+            assertEquals(200_000L, m2.speedLimit(id))
+            m2.setSpeedLimit(id, null) // do not wait 5 s for the rest
+            m2.resume(id)
+            m2.status(id, DownloadStatus.Completed)
+            assertEquals(sha256(content), sha256(Files.readAllBytes(dest.resolve("file.bin"))))
+        }
+    }
 }
