@@ -13,8 +13,12 @@ Design and plan: `docs/superpowers/specs/2026-12-09-browser-integration-design.m
 - JVM tests: guard, `/add`, parallel adds, header injection, secrets not in the log, manifest id drift. Extension: `node --test` (16 tests).
 - Ktor's Java engine passes a custom `User-Agent` (engine test), so `Http.kt` needed no change.
 
-## Not checked yet: needs a person with Chrome
-Assumption still open: the extension's service worker sends `Origin: chrome-extension://<id>` on `fetch` to `127.0.0.1` (the app refuses everything without it).
+## First run in real Chrome (the user, 2026-12-09)
+- The extension's service worker does send `Origin: chrome-extension://<id>`: the app log shows `bridge: add accepted … host=files.workercdn.com` for downloads clicked in Chrome, and no `rejected (origin)` from it. The open assumption is confirmed.
+- With `chrome://settings/downloads` → "Ask where to save each file before downloading" **on**, the app took the download but Chrome still showed its Save As dialog and downloaded the file too. After turning that setting off, it worked. Not fixable from the extension (no API closes that dialog), so it is a documented requirement (`extension/README.md`).
+- Cases a–e below were not each recorded; only "app takes the download and Chrome stays quiet" was confirmed.
+
+## Still to check in Chrome
 
 Setup: `cd extension && npm install && npm run build` (Node 22.18+), `chrome://extensions` → Developer mode → Load unpacked → `extension/dist`; check that the id shown is `nkaadhpibomhcikfdagcnmlalimkhood`. Serve a file: `node tools/server.js <file> 8099`, and open a page with a link to `http://localhost:8099/f`.
 
