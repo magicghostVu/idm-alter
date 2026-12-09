@@ -27,6 +27,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.atomic.AtomicLongArray
+import java.util.logging.Level
+import java.util.logging.Logger
 
 data class DownloadState(
     val status: DownloadStatus,
@@ -57,6 +59,12 @@ class DownloadTask(
     private val stallTimeoutMs: Long = 30_000,
 ) {
     val id: String = initial.id
+
+    // Log ids, hosts, sizes and exception classes only: URLs carry tokens in the query, messages may hold paths.
+    private val log = Logger.getLogger("downloader.engine.Task")
+    private fun hostOf(url: String?): String = try { java.net.URI(url ?: "").host ?: "?" } catch (_: Exception) { "?" }
+    private fun errorLabel(e: Throwable): String =
+        if (e is HttpStatusException) "${e.javaClass.simpleName} ${e.status}" else e.javaClass.simpleName
 
     @Volatile private var meta: DownloadMeta = initial
     private val speed = SpeedMeter()
@@ -106,6 +114,7 @@ class DownloadTask(
         j?.cancelAndJoin()
         withContext(NonCancellable) {
             if (meta.status != DownloadStatus.Completed && meta.status != DownloadStatus.Failed) {
+                log.info("[$id] paused at ${downloaded()} bytes")
                 persist(DownloadStatus.Paused, null)
                 _state.update { it.copy(status = DownloadStatus.Paused, bytesPerSec = 0) }
             }
@@ -120,11 +129,13 @@ class DownloadTask(
 
     private suspend fun run() {
         var restarted = false
+        log.info("[$id] start host=${hostOf(meta.url)} connections=${meta.connections} limit=${limiter.bytesPerSec ?: "none"}")
         while (true) {
             try {
                 setStatus(DownloadStatus.Probing)
                 prepare()
                 setStatus(DownloadStatus.Downloading)
+                log.info("[$id] transfer resumed=$resumed ranged=$ranged size=${meta.totalSize ?: "unknown"} chunks=${starts.size} finalHost=${hostOf(meta.finalUrl)}")
                 transfer()
                 complete()
                 return
@@ -134,6 +145,7 @@ class DownloadTask(
                 if (e is ChangedOnServerException && resumed && !restarted) {
                     // the file on the server is not the one we were resuming: start over once, otherwise give up
                     restarted = true
+                    log.warning("[$id] file changed on the server, restarting from zero")
                     withContext(NonCancellable) { wipe() }
                     continue
                 }
@@ -150,6 +162,7 @@ class DownloadTask(
 
     private suspend fun fail(e: Throwable) {
         val msg = describe(e)
+        log.warning("[$id] failed: ${errorLabel(e)}")
         withContext(NonCancellable) {
             closeChannel()
             persist(DownloadStatus.Failed, msg)
@@ -277,7 +290,7 @@ class DownloadTask(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            System.err.println("meta ${m.id}: save failed (${e.javaClass.simpleName})") // never print the message: it may hold paths/credentials
+            log.warning("[$id] meta save failed (${e.javaClass.simpleName})") // never log the message: it may hold paths/credentials
             return false
         }
     }
@@ -348,6 +361,7 @@ class DownloadTask(
         if (!isRetryable(e)) throw e
         val n = if (progressed) 1 else failures + 1
         if (n > maxRetries) throw IOException("Incomplete download: ${describe(e)}", e)
+        log.info("[$id] retry $n/$maxRetries after ${errorLabel(e)}")
         delay(retryDelayMs(n))
         return n
     }
@@ -430,6 +444,7 @@ class DownloadTask(
             if (actual != total) throw IOException("Incomplete download: file is $actual bytes, expected $total")
             meta = meta.copy(status = DownloadStatus.Completed, error = null, completedAt = System.currentTimeMillis(), chunks = snapshot())
             saveMeta(meta) // the file is complete and verified even if the meta cannot be written
+            log.info("[$id] completed $total bytes")
             _state.update { it.copy(status = DownloadStatus.Completed, downloaded = total, bytesPerSec = 0, error = null, totalSize = total) }
         }
     }
@@ -447,6 +462,7 @@ class DownloadTask(
                 if (!isRetryable(e)) throw e
                 failures++
                 if (failures > maxRetries) throw IOException("Incomplete download: ${describe(e)}", e)
+                log.info("[$id] request retry $failures/$maxRetries after ${errorLabel(e)}")
                 delay(retryDelayMs(failures))
             }
         }

@@ -3,6 +3,7 @@ import club.eridani.compose.jwm.ApplicationWindow
 import downloader.app.AppModel
 import downloader.app.runHeadless
 import downloader.app.ui.MainScreen
+import downloader.engine.AppLog
 import downloader.engine.DownloadManager
 import downloader.engine.Http
 import io.github.humbleui.jwm.App
@@ -10,9 +11,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
+import java.util.logging.Level
+import java.util.logging.Logger
 import kotlin.system.exitProcess
 
 fun main(args: Array<String>) {
+    // the exe has no console: everything (ours and Ktor's, via slf4j-jdk14) goes to %APPDATA%\downloader\logs
+    AppLog.init()
+    val crashLog = Logger.getLogger("downloader.app")
+    Thread.setDefaultUncaughtExceptionHandler { t, e -> crashLog.log(Level.SEVERE, "uncaught exception in thread ${t.name}", e) }
+    crashLog.info("start mode=${if (args.contains("--download")) "headless" else "ui"}")
     if (args.contains("--download")) exitProcess(runHeadless(args))
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -26,7 +34,7 @@ fun main(args: Array<String>) {
         ApplicationWindow(
             onClose = {
                 // pause everything and flush meta before the process ends; the window must close even if that throws
-                try { runBlocking { manager.shutdown() } } finally { exitProcess(0) }
+                try { runBlocking { manager.shutdown() } } finally { crashLog.info("exit"); AppLog.shutdown(); exitProcess(0) }
             },
             title = "Downloader",
             winSize = IntSize(900, 600),

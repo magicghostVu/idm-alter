@@ -24,6 +24,9 @@ dependencies {
     api("io.ktor:ktor-client-java:2.3.0")
     api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.6.4")
     api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.5.0")
+    // routes SLF4J (Ktor) into java.util.logging, which AppLog writes to a file; must match slf4j-api 1.7.x
+    runtimeOnly("org.slf4j:slf4j-jdk14:1.7.36")
+    testImplementation("org.slf4j:slf4j-api:1.7.36")
 
     testImplementation(kotlin("test"))
     testImplementation("org.junit.jupiter:junit-jupiter:5.9.3")
