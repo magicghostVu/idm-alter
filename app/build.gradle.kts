@@ -24,14 +24,14 @@ repositories {
     gradlePluginPortal()
 }
 
-// Bytecode stays at Java 17 while Gradle runs on JDK 25 (JavaCompile defaults to the running JDK and Kotlin must match it).
+// Bytecode targets Java 25, the JDK Gradle, the tests and native-image run on. Kotlin's jvmTarget must equal the Java targetCompatibility (needs Kotlin >= 2.3 for JVM_25).
 tasks.withType<KotlinCompile>().configureEach {
-    compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
+    compilerOptions { jvmTarget.set(JvmTarget.JVM_25) }
 }
 
 tasks.withType<JavaCompile> {
-    sourceCompatibility = "17"
-    targetCompatibility = "17"
+    sourceCompatibility = "25"
+    targetCompatibility = "25"
 }
 
 dependencies {
