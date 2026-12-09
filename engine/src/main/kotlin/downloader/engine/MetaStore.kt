@@ -6,9 +6,11 @@ import kotlinx.serialization.json.Json
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.util.logging.Logger
 
 /** One JSON file per download: `<dir>/<id>.json`. Writes go to a temp file, then an atomic rename. */
 class MetaStore(val dir: Path) {
+    private val log = Logger.getLogger("downloader.engine.MetaStore")
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = true }
 
     @Synchronized
@@ -27,12 +29,12 @@ class MetaStore(val dir: Path) {
             try {
                 val m = json.decodeFromString<DownloadMeta>(Files.readString(f))
                 if (m.schemaVersion != 1) {
-                    System.err.println("meta ${f.fileName}: unsupported schemaVersion ${m.schemaVersion}, skipped")
+                    log.warning("meta ${f.fileName}: unsupported schemaVersion ${m.schemaVersion}, skipped")
                     null
                 } else m
             } catch (e: Exception) {
                 // never print the content: it may hold credentials
-                System.err.println("meta ${f.fileName}: unreadable (${e.javaClass.simpleName}), skipped")
+                log.warning("meta ${f.fileName}: unreadable (${e.javaClass.simpleName}), skipped")
                 null
             }
         }

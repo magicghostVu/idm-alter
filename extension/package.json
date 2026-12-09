@@ -1,0 +1,20 @@
+{
+  "name": "downloader-extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Chrome extension that hands browser downloads to the Downloader app",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/copy-manifest.mjs",
+    "typecheck": "tsc -p tsconfig.check.json",
+    "test": "tsc -p tsconfig.check.json && node --test \"src/**/*.test.ts\""
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.3.10",
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}

@@ -16,3 +16,7 @@ hs_err_pid*.log
 Thumbs.db
 .DS_Store
 *token.txt
+
+# browser extension build
+extension/node_modules/
+extension/dist/

@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Downloader capture",
+  "version": "0.1.0",
+  "description": "Sends browser downloads to the Downloader app running on this computer.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApwH7UE58qKht90897Vo2rMYOTmm63wkcyz9FbzP3qXkt9m66WWiV5xugJz6CHhvKx3X02p7JthsUj6NDi4EZaU2kCK8RoH4qICggWaMKlHkibkeUjw6eBpnWzm25ysXi6OZhUl5mFP9Yb/aW7D2sZTi5N+WK8iMC7wymbHtbUfFfgFhr8R+/qMHBh/IlO9N8YPqT/KpciUTqOdmTtKr2EycAApLaueJ/6R6KP63dpg8QdQrCO3HLeq0fxETCYt8xkEiMYhDM320BM6irl2fh/v9yGmjeSAMiTGhUh3jah3qKOs/rWO7xvLXIQPsLXZ+tHMfJiVRicoDSdyWca8r6bwIDAQAB",
+  "permissions": [
+    "downloads",
+    "cookies",
+    "storage"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Downloader capture"
+  }
+}
