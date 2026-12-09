@@ -7,10 +7,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.ComposeScene
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.Constraints
-import club.eridani.compose.jwm.renderOnEdt
+import androidx.compose.ui.unit.IntSize
+import club.eridani.compose.jwm.ComposeHost
+import club.eridani.compose.jwm.JWMWindowInfo
 import org.jetbrains.skia.Surface
 import java.lang.management.ManagementFactory
 import kotlin.test.Test
@@ -20,12 +20,14 @@ import kotlin.test.assertNull
  * Reproduces the "window freezes after Pause" hang: JWM renders on its own thread while the state a download updates
  * changes on background threads. Without renderOnEdt the render thread and the EDT deadlock inside Compose.
  */
+@OptIn(androidx.compose.ui.InternalComposeUiApi::class)
 class RenderDeadlockTest {
     @Test
     fun `rendering from a non-EDT thread while state changes in the background does not deadlock`() {
         var counter by mutableStateOf(0)
-        val scene = ComposeScene()
-        scene.constraints = Constraints(maxWidth = 200, maxHeight = 200)
+        val host = ComposeHost(JWMWindowInfo())
+        val scene = host.scene
+        scene.size = IntSize(200, 200)
         scene.setContent {
             val n = counter
             androidx.compose.runtime.key(n) {
@@ -38,7 +40,7 @@ class RenderDeadlockTest {
         val stop = java.util.concurrent.atomic.AtomicBoolean(false)
         val writer = Thread { while (!stop.get()) counter++ }.apply { isDaemon = true; start() }
         val renderer = Thread {
-            while (!stop.get()) scene.renderOnEdt(surface.canvas, System.nanoTime())
+            while (!stop.get()) host.renderOnEdt(surface.canvas, System.nanoTime())
         }.apply { name = "fake-jwm-main"; isDaemon = true; start() }
 
         val mx = ManagementFactory.getThreadMXBean()

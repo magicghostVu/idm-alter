@@ -18,6 +18,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 
 
 val LightJWMContextMenuRepresentation = JWMContextMenuRepresentation(
@@ -43,7 +44,7 @@ class JWMContextMenuRepresentation(
         val isOpen = state.status is ContextMenuState.Status.Open
         if (isOpen) {
             Popup(
-                focusable = true,
+                properties = PopupProperties(focusable = true),
                 onDismissRequest = { state.status = ContextMenuState.Status.Closed },
                 popupPositionProvider = rememberJWMCursorPositionProvider(),
                 onKeyEvent = {

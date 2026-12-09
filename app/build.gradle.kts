@@ -37,9 +37,9 @@ tasks.withType<JavaCompile> {
 dependencies {
     implementation(project(":engine"))
     implementation("io.github.humbleui:jwm:0.4.13")
-    // Compose Desktop 1.3.1 libraries, declared directly: the JetBrains Compose Gradle plugin 1.3.1 needs Kotlin 1.8.
+    // Compose Desktop 1.13.0 libraries, declared directly (no JetBrains Compose Gradle plugin).
     // The Compose compiler is the one bundled with Kotlin (plugin.compose). Windows only, like the native exe.
-    implementation("org.jetbrains.compose.desktop:desktop-jvm-windows-x64:1.3.1")
+    implementation("org.jetbrains.compose.desktop:desktop-jvm-windows-x64:1.13.0")
 
     testImplementation(kotlin("test"))
     testImplementation("org.junit.jupiter:junit-jupiter:5.9.3")

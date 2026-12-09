@@ -3,14 +3,14 @@ package club.eridani.compose.jwm
 import androidx.compose.foundation.LocalContextMenuRepresentation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.ComposeScene
-import androidx.compose.ui.awt.LocalLayerContainer
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -29,6 +29,7 @@ import java.awt.event.KeyEvent as AwtKeyEvent
 
 
 
+@OptIn(InternalComposeUiApi::class)
 open class ApplicationWindow(
     val onClose: ApplicationWindow.() -> Unit = { windowState?.isMinimized = true },
     val title: String = "JWMWindow",
@@ -37,8 +38,10 @@ open class ApplicationWindow(
     val content: @Composable () -> Unit
 ) : Consumer<Event> {
 
-    val composeScene = ComposeScene()
     val windowInfo = JWMWindowInfo()
+
+    private val host = ComposeHost(windowInfo)
+    val composeScene get() = host.scene
 
     val container = object : Container() {
         /*init{
@@ -94,12 +97,11 @@ open class ApplicationWindow(
 
 
     fun currentMousePos() = Offset(lastEventMouseMove.x.toFloat(), lastEventMouseMove.y.toFloat())
-    fun hasOverlay() = composeScene.roots.size > 1
 
     private fun updateConstrain() {
         windowState?.size = DpSize(window.windowRect.width.dp, window.windowRect.height.dp)
-        val c = Constraints(maxWidth = maxOf(0, window.contentRect.width), maxHeight = maxOf(0, window.contentRect.height))
-        onEdt { composeScene.constraints = c }
+        val size = IntSize(maxOf(0, window.contentRect.width), maxOf(0, window.contentRect.height))
+        onEdt { composeScene.size = size }
 
     }
 
@@ -110,7 +112,9 @@ open class ApplicationWindow(
             is EventWindowFocusOut -> windowInfo.isWindowFocused = false
 
             is EventFrame -> { window.requestFrame()}
-            is EventFrameSkia -> composeScene.renderOnEdt(e.surface.canvas.clear(Color.WHITE), System.nanoTime())
+            is EventFrameSkia -> {
+                host.renderOnEdt(e.surface.canvas.clear(Color.WHITE), System.nanoTime())
+            }
             is EventWindowResize -> {
                 updateConstrain()
             }
@@ -175,8 +179,7 @@ open class ApplicationWindow(
             is EventTextInput -> onEdt {
                 e.text.forEach {
                     composeScene.sendKeyEvent(
-                        KeyEvent(
-                            JWMAWTKeyEvent(
+                        JWMAWTKeyEvent(
                                 container,
                                 AwtKeyEvent.KEY_TYPED,
                                 System.nanoTime(),
@@ -184,24 +187,21 @@ open class ApplicationWindow(
                                 0,
                                 it,
                                 AwtKeyEvent.KEY_LOCATION_UNKNOWN
-                            )
-                        )
+                            ).toCompose()
                     )
                 }
             }
 
             is EventKey -> onEdt {
                 composeScene.sendKeyEvent(
-                    KeyEvent(
-                        JWMAWTKeyEvent(
+                    JWMAWTKeyEvent(
                             container,
                             if (e.isPressed) AwtKeyEvent.KEY_PRESSED else AwtKeyEvent.KEY_RELEASED,
                             System.nanoTime(),
                             jwmModifier2awt(e._modifiers),
                             jwmKeyToAWTKey(e.key),
                             location = AwtKeyEvent.KEY_LOCATION_STANDARD
-                        )
-                    )
+                        ).toCompose()
                 )
             }
 
@@ -224,10 +224,26 @@ private fun createPlatformLayer(): Layer {
 @Composable
 private fun BasicSetup(window: ApplicationWindow, content: @Composable () -> Unit) {
     CompositionLocalProvider(
-        LocalLayerContainer provides window.container,
         LocalWindowInfo provides window.windowInfo,
         LocalApplicationWindow provides window,
         LocalContextMenuRepresentation provides LightJWMContextMenuRepresentation,
         content = content
     )
 }
+
+/** Compose 1.13 wraps its own key event type, so an AWT event is converted by hand (same mapping as Compose's own AWT conversion). */
+@OptIn(InternalComposeUiApi::class)
+private fun AwtKeyEvent.toCompose(): KeyEvent = KeyEvent(
+    key = Key(keyCode, if (keyLocation == AwtKeyEvent.KEY_LOCATION_UNKNOWN) AwtKeyEvent.KEY_LOCATION_STANDARD else keyLocation),
+    type = when (id) {
+        AwtKeyEvent.KEY_PRESSED -> KeyEventType.KeyDown
+        AwtKeyEvent.KEY_RELEASED -> KeyEventType.KeyUp
+        else -> KeyEventType.Unknown
+    },
+    codePoint = keyChar.code,
+    isCtrlPressed = isControlDown,
+    isMetaPressed = isMetaDown,
+    isAltPressed = isAltDown,
+    isShiftPressed = isShiftDown,
+    nativeEvent = this,
+)
