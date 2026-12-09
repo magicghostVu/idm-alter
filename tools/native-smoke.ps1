@@ -2,6 +2,7 @@
 # 1. headless download of a 64 MiB file through tools\server.js (Range, throttled), SHA-256 must match, file must be sparse-flagged
 # 2. the exe in normal mode keeps a window alive for 5 s (runs last)
 # 3. the same download with --limit 16384 (16 MiB/s) must take at least 3 s and still match the hash
+# 4. (inside the window-mode run) the browser bridge on 127.0.0.1:49321: /ping 200 with the extension's Origin, 403 without, bad /add 400
 # Exits non-zero on any mismatch.
 param(
     [Parameter(Mandatory = $true)][string]$Exe,
@@ -19,6 +20,13 @@ $node = $null
 $failed = $false
 
 function Fail($msg) { Write-Host "SMOKE FAIL: $msg" -ForegroundColor Red; $script:failed = $true }
+
+# Chrome's rule: SHA-256 of the DER public key (the manifest `key`), first 16 bytes, each hex digit written as a..p.
+function Get-ExtensionId($manifestPath) {
+    $key = (Get-Content $manifestPath -Raw | ConvertFrom-Json).key
+    $hash = [Security.Cryptography.SHA256]::Create().ComputeHash([Convert]::FromBase64String($key))
+    -join ($hash[0..15] | ForEach-Object { "$([char](97 + ($_ -shr 4)))$([char](97 + ($_ -band 15)))" })
+}
 
 try {
     $bytes = New-Object byte[] (64MB)
@@ -77,6 +85,20 @@ try {
     if ($w.HasExited) { Fail "window mode exited early with code $($w.ExitCode)" }
     elseif ([string]::IsNullOrEmpty($w.MainWindowTitle)) { Fail "window mode is running but has no main window" }
     else { Write-Host "window mode alive, title '$($w.MainWindowTitle)'" }
+
+    # --- 4. browser bridge (needs port 49321 free: close a running Downloader first). The extension id comes from the manifest key.
+    if (-not $w.HasExited) {
+        $extId = Get-ExtensionId (Join-Path $root 'extension\manifest.json')
+        $origin = "chrome-extension://$extId"
+        $bad = Join-Path $work 'bad-add.json'
+        [IO.File]::WriteAllText($bad, '{"v":1,"url":"ftp://x/y"}')
+        $ping = (& curl.exe -s -i -H "Origin: $origin" http://127.0.0.1:49321/ping) -join "`n"
+        if ($ping -notmatch '^HTTP/1\.1 200' -or $ping -notmatch '"app":"downloader"') { Fail "bridge /ping with the right Origin: $ping" } else { Write-Host "bridge ping ok" }
+        $noOrigin = (& curl.exe -s -o NUL -w '%{http_code}' http://127.0.0.1:49321/ping)
+        if ($noOrigin -ne '403') { Fail "bridge /ping without Origin gave $noOrigin, wanted 403" } else { Write-Host "bridge refuses a request without Origin" }
+        $badAdd = (& curl.exe -s -o NUL -w '%{http_code}' -X POST -H "Origin: $origin" -H 'Content-Type: application/json' --data-binary "@$bad" http://127.0.0.1:49321/add)
+        if ($badAdd -ne '400') { Fail "bridge /add with an ftp:// url gave $badAdd, wanted 400" } else { Write-Host "bridge rejects a bad /add" }
+    }
     if (-not $w.HasExited) { Stop-Process -Id $w.Id -Force }
 }
 finally {

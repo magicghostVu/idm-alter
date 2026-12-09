@@ -1,13 +1,15 @@
-// Test server for manual/native checks: HTTP/1.1, Range, per-request throttle, optional REQUIRE_AUTH env. Usage: node server.js <file> [port=8099] [MB/s=4]
+// Test server for manual/native checks: HTTP/1.1, Range, per-request throttle, optional REQUIRE_AUTH and REQUIRE_COOKIE env. Usage: node server.js <file> [port=8099] [MB/s=4]
 const http = require('http'), fs = require('fs');
 const file = process.argv[2], port = +(process.argv[3] || 8099), rate = +(process.argv[4] || 4) * 1e6; // bytes/s per request
 const size = fs.statSync(file).size;
 let activeReq = 0, maxReq = 0, conns = 0, maxConns = 0;
 const needAuth = process.env.REQUIRE_AUTH; // e.g. "Bearer secret": other Authorization values get 401
+const needCookie = process.env.REQUIRE_COOKIE; // e.g. "sid=1": 401 unless the Cookie header contains it
 const srv = http.createServer((req, res) => {
   const range = req.headers['range'];
   console.log(`${req.method} ${req.url} range=${range || '-'} auth=${req.headers['authorization'] || '-'} cookie=${req.headers['cookie'] || '-'}`);
   if (needAuth && req.headers['authorization'] !== needAuth) { res.writeHead(401); return res.end(); }
+  if (needCookie && !(req.headers['cookie'] || '').includes(needCookie)) { res.writeHead(401); return res.end(); }
   let start = 0, end = size - 1, status = 200;
   if (range) {
     const m = /^bytes=(\d+)-(\d*)$/.exec(range);
