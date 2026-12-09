@@ -1,8 +1,10 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
     kotlin("jvm")
-    id("org.jetbrains.compose")
+    kotlin("plugin.compose")
+    application
     id("org.graalvm.buildtools.native")
     id("com.google.osdetector")
 }
@@ -22,15 +24,22 @@ repositories {
     gradlePluginPortal()
 }
 
-// NOTE: no `java { toolchain { languageVersion } }` block: fails with Gradle 8.x + Kotlin 1.8.10.
-tasks.withType<KotlinCompile> {
-    kotlinOptions { jvmTarget = "17" }
+// Bytecode stays at Java 17 while Gradle runs on JDK 25 (JavaCompile defaults to the running JDK and Kotlin must match it).
+tasks.withType<KotlinCompile>().configureEach {
+    compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
+}
+
+tasks.withType<JavaCompile> {
+    sourceCompatibility = "17"
+    targetCompatibility = "17"
 }
 
 dependencies {
     implementation(project(":engine"))
     implementation("io.github.humbleui:jwm:0.4.13")
-    implementation(compose.desktop.currentOs)
+    // Compose Desktop 1.3.1 libraries, declared directly: the JetBrains Compose Gradle plugin 1.3.1 needs Kotlin 1.8.
+    // The Compose compiler is the one bundled with Kotlin (plugin.compose). Windows only, like the native exe.
+    implementation("org.jetbrains.compose.desktop:desktop-jvm-windows-x64:1.3.1")
 
     testImplementation(kotlin("test"))
     testImplementation("org.junit.jupiter:junit-jupiter:5.9.3")
@@ -40,10 +49,8 @@ tasks.test {
     useJUnitPlatform()
 }
 
-compose.desktop {
-    application {
-        mainClass = "MainKt"
-    }
+application {
+    mainClass.set("MainKt")
 }
 
 graalvmNative {
