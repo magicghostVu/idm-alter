@@ -9,11 +9,24 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.logging.Level
 import java.util.logging.Logger
 
+/** Why a request was refused. [word] is the only thing logged about it. */
+enum class Rejection(val status: Int, val word: String) {
+    Host(403, "host"),
+    Origin(403, "origin"),
+    Method(405, "method"),
+    NotFound(404, "method"),
+    ContentType(415, "content-type"),
+    TooLarge(413, "size"),
+}
+
 /**
  * Localhost HTTP server the browser extension talks to. Binds 127.0.0.1 only.
  * Never logs URLs, headers, cookies or exception messages (see CLAUDE.md "Logs hold ids, hosts, sizes and class names only").
  */
-class BrowserBridge(private val port: Int = BridgeConfig.PORT) {
+class BrowserBridge(
+    private val port: Int = BridgeConfig.PORT,
+    private val extensionId: String = BridgeConfig.EXTENSION_ID,
+) {
     private val log = Logger.getLogger("downloader.app.bridge")
     private var server: HttpServer? = null
 
@@ -52,17 +65,58 @@ class BrowserBridge(private val port: Int = BridgeConfig.PORT) {
 
     private fun handle(ex: HttpExchange) {
         try {
-            if (ex.requestMethod == "GET" && ex.requestURI.path == "/ping") {
-                reply(ex, 200, """{"app":"downloader","v":${BridgeConfig.PROTOCOL_VERSION}}""")
-            } else {
-                reply(ex, 404, null)
+            val refused = guard(ex)
+            if (refused != null) return reject(ex, refused)
+            when (ex.requestURI.path) {
+                "/ping" -> reply(ex, 200, """{"app":"downloader","v":${BridgeConfig.PROTOCOL_VERSION}}""")
+                "/add" -> {
+                    readBounded(ex) ?: return reject(ex, Rejection.TooLarge)
+                    reply(ex, 501, null) // Task 3
+                }
             }
         } catch (e: Exception) {
-            log.log(Level.WARNING, "bridge: handler failed")
+            log.warning("bridge: handler failed (${e.javaClass.simpleName})")
             runCatching { reply(ex, 500, null) }
         } finally {
             ex.close()
         }
+    }
+
+    /**
+     * The single gate for every request, checked in this order: Host (stops DNS rebinding), Origin (only our extension;
+     * a web page cannot forge it), method/path, Content-Type, declared size. The body itself is bounded in [readBounded].
+     */
+    private fun guard(ex: HttpExchange): Rejection? {
+        val h = ex.requestHeaders
+        val hosts = h["Host"]
+        val p = boundPort
+        if (hosts == null || hosts.size != 1 || hosts[0].lowercase() !in setOf("127.0.0.1:$p", "localhost:$p")) return Rejection.Host
+        val origins = h["Origin"]
+        if (origins == null || origins.size != 1 || origins[0] != "chrome-extension://$extensionId") return Rejection.Origin
+        val wanted = when (ex.requestURI.path) {
+            "/ping" -> "GET"
+            "/add" -> "POST"
+            else -> return Rejection.NotFound
+        }
+        if (ex.requestMethod != wanted) return Rejection.Method
+        if (wanted == "POST") {
+            val type = h.getFirst("Content-Type")?.substringBefore(';')?.trim()?.lowercase()
+            if (type != "application/json") return Rejection.ContentType
+            val declared = h.getFirst("Content-Length")?.toLongOrNull()
+            if (declared != null && declared > BridgeConfig.MAX_BODY_BYTES) return Rejection.TooLarge
+        }
+        return null
+    }
+
+    /** Reads at most MAX_BODY_BYTES; null when there is more. Never trusts Content-Length (a chunked body has none). */
+    private fun readBounded(ex: HttpExchange): ByteArray? {
+        val bytes = ex.requestBody.readNBytes(BridgeConfig.MAX_BODY_BYTES + 1)
+        return if (bytes.size > BridgeConfig.MAX_BODY_BYTES) null else bytes
+    }
+
+    private fun reject(ex: HttpExchange, why: Rejection) {
+        log.info("bridge: rejected (${why.word})")
+        reply(ex, why.status, null)
     }
 
     private fun reply(ex: HttpExchange, status: Int, json: String?) {
