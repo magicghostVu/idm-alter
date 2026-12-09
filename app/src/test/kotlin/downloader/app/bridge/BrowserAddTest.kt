@@ -46,6 +46,18 @@ class BrowserAddTest {
     }
 
     @Test
+    fun `parse rejects characters above U+00FF that the HTTP client cannot send as a header`() {
+        for (field in listOf("cookie", "referrer", "userAgent")) {
+            bad("""{"v":1,"url":"https://h.example/f","$field":"a=bạ"}""") // Vietnamese letter in a raw UTF-8 cookie
+        }
+    }
+
+    @Test
+    fun `parse keeps Latin-1 characters in a header value`() {
+        assertEquals("a=café", BrowserAdd.parse("""{"v":1,"url":"https://h.example/f","cookie":"a=café"}""").cookie)
+    }
+
+    @Test
     fun `parse allows a tab in a header value`() {
         assertEquals("a=b\tc", BrowserAdd.parse("""{"v":1,"url":"https://h.example/f","cookie":"a=b\tc"}""").cookie)
     }

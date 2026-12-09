@@ -47,7 +47,8 @@ class BrowserBridge(
             return false
         }
         val counter = AtomicInteger()
-        created.executor = Executors.newFixedThreadPool(2) { r ->
+        // 4 threads: /add can wait up to 2 s for the engine's first request (see ManagerAddSink)
+        created.executor = Executors.newFixedThreadPool(4) { r ->
             Thread(r, "bridge-${counter.incrementAndGet()}").apply { isDaemon = true }
         }
         created.createContext("/") { ex -> handle(ex) }

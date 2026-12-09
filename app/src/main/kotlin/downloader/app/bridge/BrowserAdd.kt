@@ -43,6 +43,9 @@ data class BrowserAdd(val url: String, val referrer: String?, val userAgent: Str
             require(p != null && p.isString) { "Field \"$name\" must be a string" }
             val text = p.content
             require(text.none { (it.code < 0x20 && it != '\t') || it.code == 0x7F }) { "Field \"$name\" has control characters" }
+            // the JDK HttpClient refuses header values above U+00FF; refusing here keeps the browser's download (400)
+            // instead of accepting it and failing later
+            require(text.none { it.code > 0xFF }) { "Field \"$name\" has characters that cannot be sent in a header" }
             return text
         }
     }

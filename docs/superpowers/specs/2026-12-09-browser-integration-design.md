@@ -21,7 +21,10 @@ and the browser's own download is dropped. The user wants it simple: no dialog, 
 - Video/stream capture (HLS/DASH, "download this video" button), batch/"download all links", a threshold by file size,
   per-site allow/block lists, file-type filters.
 - Downloads started by a `POST` form or by a `blob:`/`data:`/`file:` URL: Chrome does not expose the method or body, and those
-  URLs mean nothing to another process. They stay with the browser.
+  URLs mean nothing to another process. `blob:`/`data:`/`file:` stay with the browser (the extension skips them). A POST form's
+  URL cannot be told apart in the extension, so the app protects the user instead: `/add` waits up to 2 s for the engine's first
+  request and answers `ok:false` if it already failed (405, 403, 404, an expired link), so Chrome keeps its download. Not caught:
+  a POST target that answers a GET with `200 text/html` (found in the final review, 2026-12-09).
 - A UI in the app for the bridge (no settings, no "last captured" list). The new download simply appears in the list.
 
 ## Anti-goals (would be a failure even if it works)

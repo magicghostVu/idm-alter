@@ -1,5 +1,6 @@
 package downloader.app.bridge
 
+import com.sun.net.httpserver.HttpServer
 import downloader.engine.DownloadManager
 import downloader.engine.Http
 import kotlinx.coroutines.CoroutineScope
@@ -10,6 +11,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.nio.file.Path
 
 class ManagerAddSinkTest {
@@ -23,6 +26,26 @@ class ManagerAddSinkTest {
         }
     }
 
+    /** A server whose every answer is made by [handler] (status, body, delay in ms). */
+    private fun withServer(handler: () -> Triple<Int, ByteArray, Long>, body: (String) -> Unit) {
+        val server = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0)
+        server.createContext("/") { ex ->
+            val (status, bytes, delay) = handler()
+            if (delay > 0) Thread.sleep(delay)
+            if (bytes.isEmpty()) ex.sendResponseHeaders(status, -1) else {
+                ex.sendResponseHeaders(status, bytes.size.toLong())
+                ex.responseBody.use { it.write(bytes) }
+            }
+            ex.close()
+        }
+        server.start()
+        try {
+            body("http://127.0.0.1:${server.address.port}/f.bin")
+        } finally {
+            server.stop(0)
+        }
+    }
+
     @Test
     fun `an invalid link is Rejected with the manager's message`(@TempDir data: Path, @TempDir dest: Path) = withManager(data) { m ->
         val r = ManagerAddSink(m, dest).add(BrowserAdd("ftp://x/y", null, null, null))
@@ -32,10 +55,33 @@ class ManagerAddSinkTest {
     }
 
     @Test
-    fun `a valid-looking link is Added and the manager lists it`(@TempDir data: Path, @TempDir dest: Path) = withManager(data) { m ->
-        // nothing listens on port 1: the download will fail to connect, which is fine, only the hand-over is asserted
-        val r = ManagerAddSink(m, dest).add(BrowserAdd("http://127.0.0.1:1/f.bin", "http://r.example/p", "UA/1", "a=b"))
-        assertTrue(r is AddResult.Added, "got $r")
-        assertEquals(listOf((r as AddResult.Added).id), m.downloads.value.map { it.id })
+    fun `a link the server serves is Added and the manager lists it`(@TempDir data: Path, @TempDir dest: Path) = withManager(data) { m ->
+        withServer({ Triple(200, ByteArray(1000) { 7 }, 0L) }) { url ->
+            val r = ManagerAddSink(m, dest).add(BrowserAdd(url, "http://r.example/p", "UA/1", "a=b"))
+            assertTrue(r is AddResult.Added, "got $r")
+            assertEquals(listOf((r as AddResult.Added).id), m.downloads.value.map { it.id })
+        }
+    }
+
+    @Test
+    fun `a link the server refuses is Rejected and leaves no row, so the browser keeps its download`(@TempDir data: Path, @TempDir dest: Path) =
+        withManager(data) { m ->
+            for (status in listOf(404, 405, 403)) { // gone, a POST-only form target, an expired or one-time link
+                withServer({ Triple(status, ByteArray(0), 0L) }) { url ->
+                    val r = ManagerAddSink(m, dest).add(BrowserAdd(url, null, null, null))
+                    assertTrue(r is AddResult.Rejected, "status $status gave $r")
+                    assertTrue(m.downloads.value.isEmpty(), "the failed row must be removed, status $status")
+                }
+            }
+        }
+
+    @Test
+    fun `a server that is slow to answer is still Added after the probe wait`(@TempDir data: Path, @TempDir dest: Path) = withManager(data) { m ->
+        withServer({ Triple(200, ByteArray(1000) { 7 }, 1500L) }) { url ->
+            val started = System.currentTimeMillis()
+            val r = ManagerAddSink(m, dest, probeWaitMs = 300).add(BrowserAdd(url, null, null, null))
+            assertTrue(r is AddResult.Added, "got $r")
+            assertTrue(System.currentTimeMillis() - started < 1200, "waited too long")
+        }
     }
 }
