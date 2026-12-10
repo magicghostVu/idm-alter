@@ -48,7 +48,7 @@ class ManagerAddSinkTest {
 
     @Test
     fun `an invalid link is Rejected with the manager's message`(@TempDir data: Path, @TempDir dest: Path) = withManager(data) { m ->
-        val r = ManagerAddSink(m, dest).add(BrowserAdd("ftp://x/y", null, null, null))
+        val r = ManagerAddSink(m, { dest }).add(BrowserAdd("ftp://x/y", null, null, null))
         assertTrue(r is AddResult.Rejected, "got $r")
         assertEquals("Only http:// and https:// links are supported", (r as AddResult.Rejected).message)
         assertTrue(m.downloads.value.isEmpty())
@@ -57,7 +57,7 @@ class ManagerAddSinkTest {
     @Test
     fun `a link the server serves is Added and the manager lists it`(@TempDir data: Path, @TempDir dest: Path) = withManager(data) { m ->
         withServer({ Triple(200, ByteArray(1000) { 7 }, 0L) }) { url ->
-            val r = ManagerAddSink(m, dest).add(BrowserAdd(url, "http://r.example/p", "UA/1", "a=b"))
+            val r = ManagerAddSink(m, { dest }).add(BrowserAdd(url, "http://r.example/p", "UA/1", "a=b"))
             assertTrue(r is AddResult.Added, "got $r")
             assertEquals(listOf((r as AddResult.Added).id), m.downloads.value.map { it.id })
         }
@@ -68,7 +68,7 @@ class ManagerAddSinkTest {
         withManager(data) { m ->
             for (status in listOf(404, 405, 403)) { // gone, a POST-only form target, an expired or one-time link
                 withServer({ Triple(status, ByteArray(0), 0L) }) { url ->
-                    val r = ManagerAddSink(m, dest).add(BrowserAdd(url, null, null, null))
+                    val r = ManagerAddSink(m, { dest }).add(BrowserAdd(url, null, null, null))
                     assertTrue(r is AddResult.Rejected, "status $status gave $r")
                     assertTrue(m.downloads.value.isEmpty(), "the failed row must be removed, status $status")
                 }
@@ -76,10 +76,33 @@ class ManagerAddSinkTest {
         }
 
     @Test
+    fun `the folder is read at each add, so a changed setting applies at once`(@TempDir data: Path, @TempDir destA: Path, @TempDir destB: Path) = withManager(data) { m ->
+        withServer({ Triple(200, ByteArray(1000) { 7 }, 0L) }) { url ->
+            var current = destA
+            val sink = ManagerAddSink(m, { current })
+            val first = sink.add(BrowserAdd(url, null, null, null)) as AddResult.Added
+            current = destB
+            val second = sink.add(BrowserAdd(url, null, null, null)) as AddResult.Added
+            assertEquals(destA, m.destPath(first.id)!!.parent)
+            assertEquals(destB, m.destPath(second.id)!!.parent)
+        }
+    }
+
+    @Test
+    fun `a saved folder that has become unusable gives Rejected, not an exception`(@TempDir data: Path, @TempDir base: Path) = withManager(data) { m ->
+        val file = java.nio.file.Files.writeString(base.resolve("file.txt"), "x")
+        for (provider in listOf<() -> Path>({ file.resolve("sub") }, { Path.of("C:\\a|b") })) {
+            val r = ManagerAddSink(m, provider).add(BrowserAdd("http://127.0.0.1:1/f.bin", null, null, null))
+            assertTrue(r is AddResult.Rejected, "got $r")
+            assertTrue(m.downloads.value.isEmpty())
+        }
+    }
+
+    @Test
     fun `a server that is slow to answer is still Added after the probe wait`(@TempDir data: Path, @TempDir dest: Path) = withManager(data) { m ->
         withServer({ Triple(200, ByteArray(1000) { 7 }, 1500L) }) { url ->
             val started = System.currentTimeMillis()
-            val r = ManagerAddSink(m, dest, probeWaitMs = 300).add(BrowserAdd(url, null, null, null))
+            val r = ManagerAddSink(m, { dest }, probeWaitMs = 300).add(BrowserAdd(url, null, null, null))
             assertTrue(r is AddResult.Added, "got $r")
             assertTrue(System.currentTimeMillis() - started < 1200, "waited too long")
         }

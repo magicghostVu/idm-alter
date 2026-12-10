@@ -8,6 +8,7 @@ import downloader.app.ui.MainScreen
 import downloader.engine.AppLog
 import downloader.engine.DownloadManager
 import downloader.engine.Http
+import downloader.engine.SettingsStore
 import io.github.humbleui.jwm.App
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,10 +31,9 @@ fun main(args: Array<String>) {
     val http = Http()
     val manager = DownloadManager(DownloadManager.defaultDataDir(), http, scope)
     manager.load()
-    val model = AppModel(manager, scope)
-    val defaultDir = System.getenv("USERPROFILE")?.let { "$it\\Downloads" } ?: System.getProperty("user.home")
-    // browser downloads go to the default folder with 4 connections and no speed limit
-    val bridge = BrowserBridge(ManagerAddSink(manager, Path.of(defaultDir)))
+    val model = AppModel(manager, scope, SettingsStore(SettingsStore.defaultFile()))
+    // browser downloads go to the default folder (read at each add, so a change in Cài đặt applies at once) with 4 connections and no speed limit
+    val bridge = BrowserBridge(ManagerAddSink(manager, destDir = { Path.of(model.settings.value.downloadDir) }))
     bridge.start() // false = port taken: the app just runs without the browser bridge (already logged)
 
     App.start {
@@ -46,7 +46,7 @@ fun main(args: Array<String>) {
             winSize = IntSize(900, 600),
             winPos = IntSize(200, 100),
         ) {
-            MainScreen(model, scope, defaultDir)
+            MainScreen(model, scope)
         }
     }
 }

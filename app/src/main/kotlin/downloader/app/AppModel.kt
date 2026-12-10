@@ -5,15 +5,20 @@ import downloader.engine.DownloadManager
 import downloader.engine.DownloadState
 import downloader.engine.DownloadStatus
 import downloader.engine.RequestOptions
+import downloader.engine.Settings
+import downloader.engine.SettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
+import java.io.IOException
 import java.math.BigInteger
+import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
 
@@ -88,7 +93,31 @@ data class RowUi(
     val canRemove: Boolean,
 )
 
-class AppModel(private val manager: DownloadManager, scope: CoroutineScope) {
+class AppModel(private val manager: DownloadManager, scope: CoroutineScope, private val settingsStore: SettingsStore) {
+
+    private val _settings = MutableStateFlow(settingsStore.load())
+    val settings: StateFlow<Settings> = _settings
+
+    /**
+     * Sets the default download folder. Returns an error message for the form, or null when it was saved.
+     * Blank = back to the default folder. The folder is created and a probe file is written to it (`Files.isWritable` ignores
+     * Windows ACLs on folders); nothing is stored unless the folder works and the settings file was written.
+     */
+    fun setDownloadDir(text: String): String? {
+        val typed = text.trim().removeSurrounding("\"").trim() // Explorer's "Copy as path" adds the quotes
+        val dir = try { Path.of(typed.ifEmpty { SettingsStore.defaultDownloadDir() }) } catch (_: InvalidPathException) { return "The folder path is not valid" }
+        if (!dir.isAbsolute) return "Enter an absolute path, for example C:\\Downloads"
+        try {
+            Files.createDirectories(dir)
+            Files.delete(Files.createTempFile(dir, ".downloader-check", null))
+        } catch (_: IOException) {
+            return "Cannot create or write to this folder"
+        }
+        val updated = Settings(dir.toString())
+        try { settingsStore.save(updated) } catch (_: IOException) { return "Cannot save the settings" }
+        _settings.value = updated
+        return null
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val rows: StateFlow<List<RowUi>> = manager.downloads

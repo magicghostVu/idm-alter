@@ -6,6 +6,8 @@ import downloader.engine.DownloadMeta
 import downloader.engine.DownloadStatus
 import downloader.engine.Http
 import downloader.engine.MetaStore
+import downloader.engine.Settings
+import downloader.engine.SettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -14,6 +16,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -88,16 +91,19 @@ class AddRequestParserTest {
 }
 
 class AppModelTest {
-    private class Env(val data: Path) {
+    // the settings file goes in a subfolder so it is never mistaken for a download meta file in `data`
+    private fun settingsFileIn(data: Path) = data.resolve("cfg").resolve("settings.json")
+
+    private class Env(val data: Path, val settingsStore: SettingsStore) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val http = Http()
         val manager = DownloadManager(data, http, scope)
-        val model = AppModel(manager, scope)
+        val model = AppModel(manager, scope, settingsStore)
         fun close() { scope.cancel(); http.close() }
     }
 
-    private fun <T> withEnv(data: Path, body: suspend (Env) -> T): T {
-        val env = Env(data)
+    private fun <T> withEnv(data: Path, store: SettingsStore = SettingsStore(settingsFileIn(data)), body: suspend (Env) -> T): T {
+        val env = Env(data, store)
         try { return runBlocking { withTimeout(30_000) { body(env) } } } finally { env.close() }
     }
 
@@ -132,6 +138,66 @@ class AppModelTest {
     fun `add with a speed limit passes it to the manager`(@TempDir data: Path, @TempDir dest: Path) = withEnv(data) { e ->
         assertNull(e.model.add(AddRequest("http://localhost:1/f", dest.toString(), AuthKind.None, "", "", "", "", "", speedLimitKb = "512")))
         assertEquals(524288L, e.manager.speedLimit(e.manager.downloads.value.single().id))
+    }
+
+    @Test
+    fun `setDownloadDir saves a valid folder, creates it and persists`(@TempDir data: Path, @TempDir base: Path) = withEnv(data) { e ->
+        val folder = base.resolve("new").resolve("my sub").toString()
+        assertNull(e.model.setDownloadDir(folder))
+        assertEquals(folder, e.model.settings.value.downloadDir)
+        assertTrue(Files.isDirectory(Path.of(folder)))
+        assertEquals(folder, SettingsStore(settingsFileIn(data)).load().downloadDir)
+    }
+
+    @Test
+    fun `setDownloadDir strips Explorer quotes and surrounding spaces`(@TempDir data: Path, @TempDir base: Path) = withEnv(data) { e ->
+        val folder = base.resolve("q").toString()
+        assertNull(e.model.setDownloadDir("  \"$folder\"  "))
+        assertEquals(folder, e.model.settings.value.downloadDir)
+    }
+
+    @Test
+    fun `blank resets to the default folder`(@TempDir data: Path, @TempDir base: Path) = withEnv(data) { e ->
+        assertNull(e.model.setDownloadDir(base.resolve("custom").toString()))
+        assertNull(e.model.setDownloadDir("   "))
+        assertEquals(SettingsStore.defaultDownloadDir(), e.model.settings.value.downloadDir)
+    }
+
+    @Test
+    fun `a relative or invalid path is rejected and nothing is saved`(@TempDir data: Path) = withEnv(data) { e ->
+        val before = e.model.settings.value
+        assertEquals("Enter an absolute path, for example C:\\Downloads", e.model.setDownloadDir("relative\\x"))
+        assertEquals("The folder path is not valid", e.model.setDownloadDir("C:\\a|b"))
+        assertEquals(before, e.model.settings.value)
+        assertFalse(Files.exists(settingsFileIn(data)))
+    }
+
+    @Test
+    fun `a path that is an existing file, or under one, is rejected and nothing is saved`(@TempDir data: Path, @TempDir base: Path) = withEnv(data) { e ->
+        val file = Files.writeString(base.resolve("file.txt"), "x")
+        val before = e.model.settings.value
+        assertEquals("Cannot create or write to this folder", e.model.setDownloadDir(file.toString()))
+        assertEquals("Cannot create or write to this folder", e.model.setDownloadDir(file.resolve("sub").toString()))
+        assertEquals(before, e.model.settings.value)
+        assertFalse(Files.exists(settingsFileIn(data)))
+    }
+
+    @Test
+    fun `a failing save keeps the old setting and returns an error`(@TempDir data: Path, @TempDir base: Path) {
+        val blocker = Files.writeString(base.resolve("blocker"), "x") // a file where the settings folder should be
+        withEnv(data, SettingsStore(blocker.resolve("settings.json"))) { e ->
+            val before = e.model.settings.value
+            val folder = base.resolve("ok").toString()
+            assertEquals("Cannot save the settings", e.model.setDownloadDir(folder))
+            assertEquals(before, e.model.settings.value)
+        }
+    }
+
+    @Test
+    fun `settings start from the saved file`(@TempDir data: Path, @TempDir base: Path) {
+        val folder = base.resolve("saved").toString()
+        SettingsStore(settingsFileIn(data)).save(Settings(folder))
+        withEnv(data) { e -> assertEquals(folder, e.model.settings.value.downloadDir) }
     }
 
     @Test

@@ -37,9 +37,9 @@ import downloader.app.AuthKind
 
 /** In-window overlay (no native dialog): link, save folder and the collapsible advanced options. */
 @Composable
-fun AddDialog(model: AppModel, defaultDir: String, onClose: () -> Unit) {
+fun AddDialog(model: AppModel, onClose: () -> Unit) {
     var url by remember { mutableStateOf("") }
-    var dir by remember { mutableStateOf(defaultDir) }
+    var dir by remember { mutableStateOf(model.settings.value.downloadDir) }
     var advanced by remember { mutableStateOf(false) }
     var kind by remember { mutableStateOf(AuthKind.None) }
     var user by remember { mutableStateOf("") }

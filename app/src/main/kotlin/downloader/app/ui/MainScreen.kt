@@ -33,15 +33,19 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 @Composable
-fun MainScreen(model: AppModel, scope: CoroutineScope, defaultDir: String) {
+fun MainScreen(model: AppModel, scope: CoroutineScope) {
     val rows by model.rows.collectAsState()
     var showAdd by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
     MaterialTheme {
         Box(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
                 TopAppBar(
                     title = { Text("Downloader") },
-                    actions = { Button(onClick = { showAdd = true }, modifier = Modifier.padding(end = 12.dp)) { Text("Thêm") } },
+                    actions = {
+                        OutlinedButton(onClick = { showSettings = true }, modifier = Modifier.padding(end = 8.dp)) { Text("Cài đặt") }
+                        Button(onClick = { showAdd = true }, modifier = Modifier.padding(end = 12.dp)) { Text("Thêm") }
+                    },
                 )
                 if (rows.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -56,7 +60,8 @@ fun MainScreen(model: AppModel, scope: CoroutineScope, defaultDir: String) {
                     }
                 }
             }
-            if (showAdd) AddDialog(model, defaultDir) { showAdd = false }
+            if (showAdd) AddDialog(model) { showAdd = false }
+            if (showSettings) SettingsDialog(model) { showSettings = false }
         }
     }
 }

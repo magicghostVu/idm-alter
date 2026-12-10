@@ -8,7 +8,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.nio.file.Path
 
 /**
- * Adds browser downloads to the manager: default folder, 4 connections, no speed limit, started at once.
+ * Adds browser downloads to the manager: the current default folder (asked for at every add), 4 connections, no speed limit, started at once.
  *
  * The extension erases the browser's own download once we answer ok, so a link that cannot work must not be accepted:
  * a POST-form target, an expired or one-time link, a 403/404. [add] therefore waits up to [probeWaitMs] for the engine's
@@ -17,12 +17,13 @@ import java.nio.file.Path
  */
 class ManagerAddSink(
     private val manager: DownloadManager,
-    private val destDir: Path,
+    private val destDir: () -> Path,
     private val probeWaitMs: Long = 2000,
 ) : AddSink {
     override fun add(req: BrowserAdd): AddResult {
         val id = try {
-            manager.add(req.url, destDir, req.toRequestOptions())
+            // read at each add, inside the try: an invalid saved path (InvalidPathException) or one the manager cannot use is a Rejected, not a crash
+            manager.add(req.url, destDir(), req.toRequestOptions())
         } catch (e: IllegalArgumentException) {
             return AddResult.Rejected(e.message ?: "The download was refused")
         } // IllegalStateException (manager shut down) is left for the bridge to turn into 503
