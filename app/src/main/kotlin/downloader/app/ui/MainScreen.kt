@@ -33,8 +33,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 @Composable
-fun MainScreen(model: AppModel, scope: CoroutineScope) {
+fun MainScreen(model: AppModel, scope: CoroutineScope, onExit: () -> Unit) {
     val rows by model.rows.collectAsState()
+    val confirmExit by model.closeConfirmation.collectAsState()
+    val running by model.activeCount.collectAsState()
     var showAdd by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     MaterialTheme {
@@ -62,6 +64,7 @@ fun MainScreen(model: AppModel, scope: CoroutineScope) {
             }
             if (showAdd) AddDialog(model) { showAdd = false }
             if (showSettings) SettingsDialog(model) { showSettings = false }
+            if (confirmExit) ConfirmExitDialog(running, onStay = model::cancelClose, onExit = onExit)
         }
     }
 }

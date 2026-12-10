@@ -271,4 +271,37 @@ class AppModelTest {
             withTimeout(10_000) { e.model.activeCount.first { it == 0 } }
         }
     }
+
+    @Test
+    fun `requestClose exits at once when nothing is running`(@TempDir data: Path) = withEnv(data) { e ->
+        assertTrue(e.model.requestClose())
+        assertFalse(e.model.closeConfirmation.value)
+    }
+
+    @Test
+    fun `requestClose asks while a download runs, also twice in a row, and cancelClose clears it`(@TempDir data: Path, @TempDir dest: Path) = withEnv(data) { e ->
+        withHeldServer { url, _ ->
+            assertNull(e.model.add(form(url, dest)))
+            withTimeout(10_000) { e.model.activeCount.first { it == 1 } }
+            assertFalse(e.model.requestClose())
+            withTimeout(10_000) { e.model.closeConfirmation.first { it } }
+            assertFalse(e.model.requestClose())
+            assertTrue(e.model.closeConfirmation.value)
+            e.model.cancelClose()
+            withTimeout(10_000) { e.model.closeConfirmation.first { !it } }
+        }
+    }
+
+    @Test
+    fun `the confirmation goes away by itself when the last running download stops`(@TempDir data: Path, @TempDir dest: Path) = withEnv(data) { e ->
+        withHeldServer { url, _ ->
+            assertNull(e.model.add(form(url, dest)))
+            withTimeout(10_000) { e.model.activeCount.first { it == 1 } }
+            assertFalse(e.model.requestClose())
+            withTimeout(10_000) { e.model.closeConfirmation.first { it } }
+            e.model.pause(e.model.rows.value.single().id)
+            withTimeout(10_000) { e.model.closeConfirmation.first { !it } }
+            assertTrue(e.model.requestClose())
+        }
+    }
 }

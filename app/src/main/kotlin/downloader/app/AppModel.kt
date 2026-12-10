@@ -133,6 +133,21 @@ class AppModel(private val manager: DownloadManager, scope: CoroutineScope, priv
         .map { list -> list.count { it.status == DownloadStatus.Probing || it.status == DownloadStatus.Downloading } }
         .stateIn(scope, SharingStarted.Eagerly, 0)
 
+    private val closeAsked = MutableStateFlow(false)
+
+    /** True while the window shows "downloads are running, exit anyway?"; drops by itself when the last running download stops. */
+    val closeConfirmation: StateFlow<Boolean> = combine(closeAsked, activeCount) { asked, running -> asked && running > 0 }
+        .stateIn(scope, SharingStarted.Eagerly, false)
+
+    /** The user pressed X. True = nothing is running, exit now; false = ask first (the screen shows [closeConfirmation]). */
+    fun requestClose(): Boolean {
+        if (activeCount.value == 0) { closeAsked.value = false; return true }
+        closeAsked.value = true
+        return false
+    }
+
+    fun cancelClose() { closeAsked.value = false }
+
     /** Returns an error message to show in the form, or null when the download was added. */
     fun add(r: AddRequest): String? {
         val (options, conns) = AddRequestParser.parse(r).getOrElse { return it.message }
