@@ -1,8 +1,11 @@
 import androidx.compose.ui.unit.IntSize
 import club.eridani.compose.jwm.ApplicationWindow
+import downloader.app.AppIcon
 import downloader.app.AppModel
 import downloader.app.bridge.BrowserBridge
 import downloader.app.bridge.ManagerAddSink
+import downloader.app.taskbar.BadgeController
+import downloader.app.taskbar.WindowsTaskbarBadge
 import downloader.app.runHeadless
 import downloader.app.ui.MainScreen
 import downloader.engine.AppLog
@@ -35,16 +38,20 @@ fun main(args: Array<String>) {
     // browser downloads go to the default folder (read at each add, so a change in Cài đặt applies at once) with 4 connections and no speed limit
     val bridge = BrowserBridge(ManagerAddSink(manager, destDir = { Path.of(model.settings.value.downloadDir) }))
     bridge.start() // false = port taken: the app just runs without the browser bridge (already logged)
+    // number of running downloads on the taskbar icon; any failure of the Windows call is logged once and the app runs on without it
+    val badge = WindowsTaskbarBadge()
+    BadgeController(model.activeCount, badge, scope) { crashLog.warning("taskbar badge: ${it}") }.start()
 
     App.start {
         ApplicationWindow(
             onClose = {
                 // pause everything and flush meta before the process ends; the window must close even if that throws
-                try { bridge.stop(); runBlocking { manager.shutdown() } } finally { crashLog.info("exit"); AppLog.shutdown(); exitProcess(0) }
+                try { bridge.stop(); badge.close(); runBlocking { manager.shutdown() } } finally { crashLog.info("exit"); AppLog.shutdown(); exitProcess(0) }
             },
             title = "Downloader",
             winSize = IntSize(900, 600),
             winPos = IntSize(200, 100),
+            iconFile = AppIcon.extractToTemp(),
         ) {
             MainScreen(model, scope)
         }

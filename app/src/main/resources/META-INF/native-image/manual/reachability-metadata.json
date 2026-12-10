@@ -1,0 +1,14 @@
+{
+  "foreign": {
+    "downcalls": [
+      { "returnType": "int", "parameterTypes": ["void*", "int"] },
+      { "returnType": "int", "parameterTypes": ["void*", "void*", "int", "void*", "void*"] },
+      { "returnType": "void*", "parameterTypes": ["void*", "void*", "void*", "void*"] },
+      { "returnType": "int", "parameterTypes": ["void*", "void*"] },
+      { "returnType": "int", "parameterTypes": ["void*"] },
+      { "returnType": "void*", "parameterTypes": ["int", "int", "int", "int", "void*"] },
+      { "returnType": "void*", "parameterTypes": ["void*"] },
+      { "returnType": "int", "parameterTypes": ["void*", "void*", "void*", "void*"] }
+    ]
+  }
+}

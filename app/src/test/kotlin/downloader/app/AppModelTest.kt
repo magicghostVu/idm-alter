@@ -8,6 +8,7 @@ import downloader.engine.Http
 import downloader.engine.MetaStore
 import downloader.engine.Settings
 import downloader.engine.SettingsStore
+import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -16,8 +17,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.io.TempDir
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -215,6 +219,56 @@ class AppModelTest {
             assertNull(failed.progressPercent)
             assertEquals("HTTP 404 Not Found", failed.error)
             assertTrue(failed.canResume); assertTrue(failed.canRemove); assertFalse(failed.canPause)
+        }
+    }
+
+    /** A server without Range support whose body stops after the first byte until [release] is called, so a download stays "running". */
+    private fun withHeldServer(total: Int = 5000, body: suspend (url: String, release: () -> Unit) -> Unit) {
+        val latch = CountDownLatch(1)
+        val server = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0)
+        server.createContext("/") { ex ->
+            if (ex.requestMethod == "HEAD") {
+                ex.responseHeaders.add("Content-Length", total.toString())
+                ex.sendResponseHeaders(200, -1)
+            } else {
+                ex.sendResponseHeaders(200, total.toLong())
+                try {
+                    ex.responseBody.write(7); ex.responseBody.flush()
+                    latch.await()
+                    ex.responseBody.write(ByteArray(total - 1) { 7 })
+                } catch (_: Exception) { /* the client went away (pause/cancel) */ }
+            }
+            ex.close()
+        }
+        server.start()
+        try { runBlocking { body("http://127.0.0.1:${server.address.port}/f.bin") { latch.countDown() } } } finally { latch.countDown(); server.stop(0) }
+    }
+
+    private fun form(url: String, dir: Path) = AddRequest(url, dir.toString(), AuthKind.None, "", "", "", "", "")
+
+    @Test
+    fun `activeCount is 0 with no downloads`(@TempDir data: Path) = withEnv(data) { e ->
+        assertEquals(0, e.model.activeCount.value)
+    }
+
+    @Test
+    fun `activeCount is 1 while a download runs and 0 after it is paused`(@TempDir data: Path, @TempDir dest: Path) = withEnv(data) { e ->
+        withHeldServer { url, _ ->
+            assertNull(e.model.add(form(url, dest)))
+            withTimeout(10_000) { e.model.activeCount.first { it == 1 } }
+            e.model.pause(e.model.rows.value.single().id)
+            withTimeout(10_000) { e.model.activeCount.first { it == 0 } }
+        }
+    }
+
+    @Test
+    fun `activeCount returns to 0 when the download completes`(@TempDir data: Path, @TempDir dest: Path) = withEnv(data) { e ->
+        withHeldServer { url, release ->
+            assertNull(e.model.add(form(url, dest)))
+            withTimeout(10_000) { e.model.activeCount.first { it == 1 } }
+            release()
+            withTimeout(10_000) { e.model.rows.first { r -> r.size == 1 && r[0].status == DownloadStatus.Completed } }
+            withTimeout(10_000) { e.model.activeCount.first { it == 0 } }
         }
     }
 }

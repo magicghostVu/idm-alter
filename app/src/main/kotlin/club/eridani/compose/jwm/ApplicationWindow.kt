@@ -35,6 +35,8 @@ open class ApplicationWindow(
     val title: String = "JWMWindow",
     val winSize: IntSize = IntSize(800, 600),
     val winPos: IntSize = IntSize(0, 0),
+    /** A real .ico file for the window and taskbar icon; null keeps the default. */
+    val iconFile: java.io.File? = null,
     val content: @Composable () -> Unit
 ) : Consumer<Event> {
 
@@ -76,6 +78,9 @@ open class ApplicationWindow(
     }
     init {
         window.setTitle(title)
+        iconFile?.let {
+            try { window.setIcon(it) } catch (e: Exception) { java.util.logging.Logger.getLogger("downloader.app.icon").warning("setIcon failed: ${e.javaClass.simpleName}") }
+        }
         composeScene.setContent { BasicSetup(this@ApplicationWindow, content) }
     }
 
@@ -162,10 +167,7 @@ open class ApplicationWindow(
                 composeScene.sendPointerEvent(
                     eventType = PointerEventType.Scroll,
                     position = currentMousePos(),
-                    scrollDelta = Offset(
-                        x = if (e.deltaX != 0f) e.deltaLines else 0f,
-                        y = if (e.deltaY != 0f) e.deltaLines else 0f,
-                    )
+                    scrollDelta = composeScrollDelta(e.deltaX, e.deltaY, e.deltaLines)
                 )
             }
             is EventTextInput -> {

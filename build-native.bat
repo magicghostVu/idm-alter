@@ -20,6 +20,14 @@ if errorlevel 1 exit /b 1
 
 if defined WINSDK_DIR if defined WINSDK_VER call :sdk
 
+rem Exe icon: app.rc -> app.res, linked into the exe by native-image (-H:NativeLinkerOption in app\build.gradle.kts, only if app.res exists).
+rem rc.exe comes from the Windows SDK that vcvars64 put on PATH; it resolves the icon path from the current folder.
+if not exist "%~dp0app\build" mkdir "%~dp0app\build"
+pushd "%~dp0app\script"
+rc /nologo /fo "%~dp0app\build\app.res" app.rc
+if errorlevel 1 ( popd & exit /b 1 )
+popd
+
 cd /d "%~dp0"
 call "%~dp0gradlew.bat" --no-daemon :app:nativeCompile %*
 exit /b %ERRORLEVEL%

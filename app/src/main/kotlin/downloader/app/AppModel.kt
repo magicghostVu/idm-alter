@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import java.io.IOException
 import java.math.BigInteger
@@ -126,6 +127,11 @@ class AppModel(private val manager: DownloadManager, scope: CoroutineScope, priv
             else combine(items.map { it.state }) { states -> items.indices.map { rowOf(items[it].id, states[it]) } }
         }
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    /** Downloads that are running now (Probing or Downloading); the taskbar badge shows this number. */
+    val activeCount: StateFlow<Int> = rows
+        .map { list -> list.count { it.status == DownloadStatus.Probing || it.status == DownloadStatus.Downloading } }
+        .stateIn(scope, SharingStarted.Eagerly, 0)
 
     /** Returns an error message to show in the form, or null when the download was added. */
     fun add(r: AddRequest): String? {

@@ -60,6 +60,9 @@ graalvmNative {
             mainClass.set("MainKt")
             imageName.set(executableName)
             buildArgs("-Djava.awt.headless=false")
+            // Exe icon: build-native.bat compiles script/app.rc to build/app.res; a JVM-only build has no such file and skips this.
+            val iconRes = layout.buildDirectory.file("app.res").get().asFile
+            if (iconRes.isFile) buildArgs("-H:NativeLinkerOption=${iconRes.absolutePath.replace('\\', '/')}")
         }
     }
 
